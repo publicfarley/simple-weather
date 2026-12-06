@@ -1,0 +1,625 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>SimpleWeather FCIS Plan</title>
+<link rel="stylesheet" href="htmlplan.css">
+<script src="htmlplan.js" defer></script>
+<style data-mock-shared>
+  .ui { font: 15px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; color: #1c1b19; background: #fff; border: 1px solid #ddd8cc; border-radius: 14px; overflow: hidden; }
+  .ui .nav { padding: 12px 16px 6px; display: flex; justify-content: space-between; color: #0a66d8; font-size: 18px; }
+  .ui .title { padding: 0 16px 10px; font-size: 26px; font-weight: 700; }
+  .ui .card { margin: 0 12px 12px; padding: 14px 16px; border-radius: 12px; background: linear-gradient(135deg, #cfe3ff, #fff1c9); }
+  .ui .temp { font-size: 44px; font-weight: 300; line-height: 1; }
+  .ui .sub { color: #5f5a4f; font-size: 14px; }
+  .ui .center { padding: 34px 16px; text-align: center; color: #5f5a4f; }
+  .ui .center b { display: block; color: #1c1b19; font-size: 18px; margin-bottom: 6px; }
+  .ui .spin { display: inline-block; width: 18px; height: 18px; border: 2px solid #ccc; border-top-color: #555; border-radius: 50%; margin-bottom: 8px; }
+  .ui .btn { display: inline-block; margin-top: 12px; padding: 7px 14px; border-radius: 9px; background: #0a66d8; color: #fff; font-weight: 600; font-size: 14px; }
+  .ui .btn.ghost { background: #eef3fb; color: #0a66d8; }
+  .ui .banner { margin: 0 12px 10px; padding: 6px 10px; border-radius: 8px; background: #f3efe6; color: #5f5a4f; font-size: 13px; }
+  .ui .sec { padding: 10px 16px 4px; color: #8a8578; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+  .ui .row { display: flex; justify-content: space-between; align-items: center; padding: 10px 16px; border-top: 1px solid #f0ece3; }
+  .ui .row small { display: block; color: #8a8578; font-size: 12.5px; }
+  .ui .field { margin: 10px 16px; padding: 8px 10px; border: 1px solid #ddd8cc; border-radius: 9px; color: #1c1b19; }
+  .ui .add { color: #0a66d8; font-weight: 600; font-size: 14px; }
+  .ui .ok { color: #1f7a52; font-weight: 650; }
+  .ui .dim { color: #8a8578; }
+  .ui .sheet { margin: 16px; padding: 14px; border-radius: 14px; background: #f2f2f6; text-align: center; font-size: 14px; }
+  .ui .sheet div + div { border-top: 1px solid #ddd; padding-top: 8px; margin-top: 8px; color: #0a66d8; }
+</style>
+<body>
+
+<header>
+  <h1>Functional Core for SimpleWeather</h1>
+  <doc-changes new="28" changed="10" deleted="6"></doc-changes>
+  <details class="thread"><summary>Why · 6 requests</summary>
+    <doc-quote via="prompt" from="the user">Crate a technical plan to update this app to the functional core, imperative shell approach described here</doc-quote>
+    <doc-quote via="prompt" from="the user">Networking should use the relay swift package from remote repo</doc-quote>
+    <doc-quote via="prompt" from="the user">No. Stick with WeatherKit.</doc-quote>
+    <doc-quote via="prompt" from="the user">Feels like we should be using the Apple Maps Server API (1st party and out of the box).</doc-quote>
+    <doc-quote via="prompt" from="the user">MapKit, no Relay</doc-quote>
+    <doc-quote via="doc" from="Pure Functions. Clear Values. Predictable Swift.">Prefer values for information. Prefer pure functions for decisions. Give effects a clear owner.</doc-quote>
+  </details>
+</header>
+
+<main>
+<doc-plan>
+
+<!-- ═════ 1 · WEATHER ═════ -->
+<doc-claim>
+  <p>Weather loads with one WeatherKit call and shows old data first.</p>
+  <doc-machine name="weather" caption="Tap a state to see its screen. Old data stays on screen during a refresh.">
+<script type="text/plain">
+machine weather initial idle
+state idle        # No place is selected.
+state loading     # The first fetch for this place.
+state showing     # Data is on screen.
+state refreshing  # Old data stays on screen.
+state failed      # No data. The user can retry.
+
+| idle | loading | showing    |
+| .    | failed  | refreshing |
+
+idle       -select->  loading    : place
+loading    -ok->      showing    : loaded
+loading    -fail->    failed     : error
+failed     -retry->   loading    : Retry
+showing    -stale->   refreshing : 30 min
+refreshing -done->    showing    : ok or fail
+</script>
+    <div data-state="idle"><doc-mock frame="none" w="360"><template>
+<div class="ui"><div class="nav"><span>◎</span><span>⊕</span></div><div class="title">SimpleWeather</div>
+<div class="center"><b>No Location Selected</b>Tap the location button to add or select a location.</div></div></template></doc-mock></div>
+    <div data-state="loading"><doc-mock frame="none" w="360"><template>
+<div class="ui"><div class="nav"><span>◎</span><span>ⓘ</span></div><div class="title">Toronto</div>
+<div class="center"><span class="spin"></span><br>Fetching weather data...</div></div></template></doc-mock></div>
+    <div data-state="showing"><doc-mock frame="none" w="360"><template>
+<div class="ui"><div class="nav"><span>◎</span><span>ⓘ</span></div><div class="title">Toronto</div>
+<div class="card"><div class="temp">-3°</div><div class="sub">Partly Cloudy · Feels like -8°</div><div class="sub">H -1° · L -7° · 20% rest of today</div></div></div></template></doc-mock></div>
+    <div data-state="refreshing"><doc-mock frame="none" w="360"><template>
+<div class="ui"><div class="nav"><span>◎</span><span>ⓘ</span></div><div class="title">Toronto</div>
+<div class="banner" data-ref="upd">Updating…</div>
+<div class="card"><div class="temp">-3°</div><div class="sub">Partly Cloudy · Feels like -8°</div><div class="sub">H -1° · L -7° · 20% rest of today</div></div></div></template>
+      <doc-pin ref="upd" anchor="r" title="New">Today the screen goes blank during a refresh.</doc-pin>
+    </doc-mock></div>
+    <div data-state="failed"><doc-mock frame="none" w="360"><template>
+<div class="ui"><div class="nav"><span>◎</span><span>ⓘ</span></div><div class="title">Toronto</div>
+<div class="center"><b>No Weather Data</b>Unable to load weather information for this location.<br><span class="btn">Retry</span></div></div></template></doc-mock></div>
+  </doc-machine>
+  <doc-note tone="ok"><strong>Decided · D1</strong> The app keeps the WeatherKit SDK and the Apple Weather attribution.</doc-note>
+
+  <doc-claim>
+    <p><code>WeatherFeature.reduce</code> decides when to fetch. It does no I/O.</p>
+    <doc-code title="WeatherFeature.swift · sketch" lang="swift" hl="6-8">
+<script type="text/plain">
+static func reduce(_ s: State, _ a: Action) -> Reduced<State, Effect> {
+    switch a {
+    case let .requested(c, now, force):
+        let current = s.forecasts[c]
+        guard !s.inFlight.contains(c) else { return Reduced(s) }
+        guard force || needsRefresh(current, now: now, maxAge: .minutes(30)) else {
+            return Reduced(s)
+        }
+        return Reduced(s.loading(c), [.fetch(c)])
+    case let .loaded(c, forecast):
+        return Reduced(s.with(c, .loaded(forecast)))
+    case let .failed(c, error):
+        return Reduced(s.with(c, .failed(error, previous: s.forecasts[c]?.value)))
+    }
+}
+</script>
+      <doc-pin line="5" title="No second fetch for the same place"></doc-pin>
+      <doc-pin line="6" title="The time comes in on the action"></doc-pin>
+    </doc-code>
+  </doc-claim>
+
+  <doc-claim>
+    <p><code>WeatherKitClient</code> makes one call and copies the fields into a value.</p>
+    <doc-calls title="Fetch" caption="Six WeatherKit calls become one. Tap a red row to see the code today.">
+<script type="text/plain">
+~ WeatherService.fetchWeather(for:)              @ SimpleWeather/Services/WeatherService.swift:104
+-   getCurrentWeather(for:)   @ SimpleWeather/Services/WeatherService.swift:134   -- 3 calls
+-   getSevenDayForecast(for:)   @ SimpleWeather/Services/WeatherService.swift:172   -- 2 calls
+-   getHourlyForecast(for:)   @ SimpleWeather/Services/WeatherService.swift:210   -- 1 call
++ WeatherFeature.perform(.fetch(c))              @ Packages/SimpleWeatherCore/Sources/WeatherCore/Features/WeatherFeature.swift:1
++   env.fetchForecast(c)                         @ Packages/SimpleWeatherCore/Sources/WeatherCore/Architecture/AppEnvironment.swift:1
++     **WeatherKitClient.fetch**(c)              @ Packages/SimpleWeatherCore/Sources/WeatherLive/WeatherKitClient.swift:1
++       WeatherService.shared.weather(for:including:)   @ Packages/SimpleWeatherCore/Sources/WeatherLive/WeatherKitClient.swift:8
++       **WeatherSnapshot**(current:hourly:daily:)      @ Packages/SimpleWeatherCore/Sources/WeatherCore/Boundary/WeatherSnapshot.swift:1
++       **Forecast**(snapshot:timeZone:fetchedAt:)      @ Packages/SimpleWeatherCore/Sources/WeatherCore/Boundary/Forecast+Snapshot.swift:1
+</script>
+    </doc-calls>
+    <doc-claim at="SimpleWeather/Services/WeatherService.swift:134">
+      <p><b>WeatherService.swift:134</b> · getCurrentWeather()</p>
+      <doc-code src="SimpleWeather/Services/WeatherService.swift" lines="134-150" hl="136,139,149">
+        <doc-pin line="139" tone="warn" title="Daily again">getSevenDayForecast() fetches it a second time.</doc-pin>
+      </doc-code>
+    </doc-claim>
+  </doc-claim>
+
+  <doc-claim>
+    <p><code>WeatherContentView</code> shows one <code>ScreenState</code> from a pure function.</p>
+    <doc-code title="ScreenState.swift · sketch" lang="swift">
+<script type="text/plain">
+public enum ScreenState: Equatable {
+    case empty
+    case locating
+    case locationUnavailable(message: String)
+    case loading(previous: ForecastViewData?)
+    case noData
+    case showing(ForecastViewData, isRefreshing: Bool)
+}
+
+// Replaces the six-branch if ladder in WeatherContentView.body
+public func render(_ app: AppFeature.State, now: Date, calendar: Calendar) -> ScreenState
+</script>
+      <doc-pin line="10" title="Tested without SwiftUI"></doc-pin>
+    </doc-code>
+  </doc-claim>
+
+  <doc-claim>
+    <p>The “today” windows use the time zone of the place.</p>
+    <doc-code title="ForecastWindows.swift · sketch" lang="swift">
+<script type="text/plain">
+public func hourlyWindow(_ f: Forecast, now: Date, calendar: Calendar) -> [HourSlot] {
+    var cal = calendar
+    cal.timeZone = f.timeZone                       // not Calendar.current
+    guard let end = cal.dateInterval(of: .day, for: now)?.end else { return [] }
+    return Array(f.hourly.lazy.filter { $0.date >= now && $0.date <= end }.prefix(12))
+}
+</script>
+      <doc-pin line="3" tone="risk" title="Fixes a hidden bug">Today a saved place in another zone uses the zone of the phone.</doc-pin>
+    </doc-code>
+  </doc-claim>
+</doc-claim>
+
+<!-- ═════ 2 · LOCATION ═════ -->
+<doc-claim>
+  <p>Location changes arrive as events. No view polls or sleeps.</p>
+  <doc-machine name="loc" caption="LocationFeature.reduce owns these steps. CoreLocation only sends events.">
+<script type="text/plain">
+machine loc initial unknown
+state unknown   # The app does not know the permission yet.
+state asking    # iOS shows the permission prompt.
+state locating  # The app waits for one fix.
+state located   # The app has a coordinate.
+state denied    # The user said no.
+state failed    # No fix, or no fix in 5 s.
+
+| unknown | asking | locating | located |
+| .       | denied | failed   | .       |
+
+unknown  -launch->  asking   : prompt
+asking   -allow->   locating : allowed
+asking   -deny->    denied   : denied
+denied   -allow->   locating : Settings
+locating -fix->     located  : fix
+locating -fail->    failed   : error or 5 s
+located  -refresh-> locating : pull
+failed   -retry->   locating : Retry
+</script>
+    <div data-state="asking"><doc-mock frame="none" w="340"><template>
+<div class="ui"><div class="sheet"><b>Allow “SimpleWeather” to use your location?</b><div>Allow While Using App</div><div>Don’t Allow</div></div></div></template></doc-mock></div>
+    <div data-state="locating"><doc-mock frame="none" w="340"><template>
+<div class="ui"><div class="center"><span class="spin"></span><br>Fetching your location...</div></div></template></doc-mock></div>
+    <div data-state="located"><doc-mock frame="none" w="340"><template>
+<div class="ui"><div class="title" style="padding-top:12px">Toronto</div><div class="card"><div class="temp">-3°</div><div class="sub">Partly Cloudy</div></div></div></template></doc-mock></div>
+    <div data-state="denied"><doc-mock frame="none" w="340"><template>
+<div class="ui"><div class="center"><b>Location Access Denied</b>Please enable location services in Settings.<br><span class="btn">Open Settings</span></div></div></template></doc-mock></div>
+    <div data-state="failed"><doc-mock frame="none" w="340"><template>
+<div class="ui"><div class="center"><b>Location Unavailable</b>We couldn't determine your location.<br><span class="btn ghost">Open Settings</span></div></div></template></doc-mock></div>
+  </doc-machine>
+  <doc-note tone="ok"><strong>Decided · D5</strong> All fixed delays go. A refresh waits for the real fix, or 5 s.</doc-note>
+
+  <doc-claim>
+    <p>Five sleeps and polling loops in views go away.</p>
+    <doc-calls title="Removed waits" caption="Each red row is a Task.sleep in a view today.">
+<script type="text/plain">
+~ LocationTabView.initializeDefaultLocation()    @ SimpleWeather/Views/LocationTabView.swift:96
+-   poll loop, 0.1–2 s backoff, 5 s ceiling      @ SimpleWeather/Views/LocationTabView.swift:114
+~ LocationTabView.onChange(of: location)         @ SimpleWeather/Views/LocationTabView.swift:70
+-   0.5 s debounce                               @ SimpleWeather/Views/LocationTabView.swift:78
+~ LocationTabView.ensureCurrentLocationIsDefault()   @ SimpleWeather/Views/LocationTabView.swift:147
+-   0.5 s wait for a fix                         @ SimpleWeather/Views/LocationTabView.swift:152
+~ LocationListView.useCurrentLocation()          @ SimpleWeather/Views/LocationListView.swift:112
+-   poll loop, 0.1 s steps, 5 s ceiling          @ SimpleWeather/Views/LocationListView.swift:133
+~ WeatherContentView.refreshWeather()            @ SimpleWeather/Views/WeatherContentView.swift:113
+-   1 s wait for GPS                             @ SimpleWeather/Views/WeatherContentView.swift:121
++   store.send(.refreshRequested(at: env.now()))   @ SimpleWeather/Views/WeatherContentView.swift:113
+</script>
+    </doc-calls>
+    <doc-claim at="SimpleWeather/Views/LocationTabView.swift:114">
+      <p><b>LocationTabView.swift:114</b> · the poll loop</p>
+      <doc-code src="SimpleWeather/Views/LocationTabView.swift" lines="107-123" hl="114-115"></doc-code>
+    </doc-claim>
+  </doc-claim>
+
+  <doc-claim>
+    <p>A timeout is an effect. The reducer ignores an old timeout.</p>
+    <doc-code title="LocationFeature.swift · sketch" lang="swift">
+<script type="text/plain">
+case let .refreshRequested(now):
+    let id = RequestID(now)
+    return Reduced(s.locating(id), [.requestFix, .startTimeout(id, seconds: 5)])
+
+case let .requestTimedOut(id):
+    guard s.pendingRequest == id else { return Reduced(s) }   // a fix came first
+    return Reduced(s.failed(.timedOut))
+
+case let .fixReceived(c, at):
+    return Reduced(s.located(c), [.persistFix(c, at: at)])
+</script>
+      <doc-pin line="6" title="Stale timeouts do nothing"></doc-pin>
+    </doc-code>
+  </doc-claim>
+
+  <doc-claim>
+    <p><code>LocationClient</code> sends delegate calls into an <code>AsyncStream</code>.</p>
+    <doc-code title="LocationClient.swift · sketch" lang="swift">
+<script type="text/plain">
+@MainActor
+final class LocationClient: NSObject, CLLocationManagerDelegate {
+    private let manager = CLLocationManager()
+    let events: AsyncStream<LocationEvent>
+    private let yield: (LocationEvent) -> Void
+
+    nonisolated func locationManager(_ m: CLLocationManager, didUpdateLocations l: [CLLocation]) {
+        guard let c = l.last.flatMap(Coordinate.init) else { return }
+        yield(.fix(c))                     // no state, no rules here
+    }
+}
+// The Store runs `events` as a subscription and sends one action per event.
+</script>
+    </doc-code>
+  </doc-claim>
+
+  <doc-claim>
+    <p>The 1 km move rule is a pure function on two coordinates.</p>
+    <doc-code title="Distance.swift · sketch" lang="swift">
+<script type="text/plain">
+public func isSignificantMove(from a: Coordinate, to b: Coordinate,
+                              threshold meters: Double = 1_000) -> Bool {
+    haversineMeters(a, b) > meters
+}
+</script>
+    </doc-code>
+    <doc-claim at="SimpleWeather/Services/LocationManager.swift:56">
+      <p><b>LocationManager.swift:56</b> · the rule today</p>
+      <doc-code src="SimpleWeather/Services/LocationManager.swift" lines="56-71" hl="62"></doc-code>
+    </doc-claim>
+  </doc-claim>
+</doc-claim>
+
+<!-- ═════ 3 · SEARCH ═════ -->
+<doc-claim>
+  <p>Place search uses MapKit and ignores old responses.</p>
+  <doc-mock frame="none" w="360"><template>
+<div class="ui"><div class="nav"><span>Cancel</span><span></span></div><div class="title" style="font-size:18px">Add Location</div>
+<div class="field" data-ref="q">Toro</div>
+<div class="row"><span>Toronto<small>Ontario, Canada · 43.7001, -79.4163</small></span><span class="add">Add</span></div>
+<div class="row" data-ref="res"><span>Toro<small>Castile and León, Spain · 41.5242, -5.3972</small></span><span class="add">Add</span></div>
+</div></template>
+    <doc-pin ref="q" anchor="r" title="Results match this text">A slow answer for “Tor” is dropped.</doc-pin>
+    <doc-pin ref="res" anchor="br" title="From MKLocalSearch">Apple Maps data. No key and no server.</doc-pin>
+  </doc-mock>
+  <doc-note tone="ok"><strong>Decided · D6</strong> Search uses MapKit on the device. The app does not use Relay.</doc-note>
+
+  <doc-claim>
+    <p><code>PlaceSearchClient</code> runs one <code>MKLocalSearch</code> and copies the results.</p>
+    <doc-calls title="Search" caption="CLGeocoder goes. The core gets PlaceCandidate values only.">
+<script type="text/plain">
+~ LocationSearchView.performSearch()             @ SimpleWeather/Views/LocationSearchView.swift:51
+-   geocodingService.searchLocations(for:)       @ SimpleWeather/Views/LocationSearchView.swift:61
++   store.send(.search(.submitted))              @ SimpleWeather/Views/LocationSearchView.swift:51
+
++ SearchFeature.perform(.search(query))          @ Packages/SimpleWeatherCore/Sources/WeatherCore/Features/SearchFeature.swift:1
++   env.searchPlaces(query)                      @ Packages/SimpleWeatherCore/Sources/WeatherCore/Architecture/AppEnvironment.swift:1
++     **PlaceSearchClient.search**(query)        @ Packages/SimpleWeatherCore/Sources/WeatherLive/PlaceSearchClient.swift:1
++       MKLocalSearch(request:).start()          @ Packages/SimpleWeatherCore/Sources/WeatherLive/PlaceSearchClient.swift:9
++       **PlaceCandidate**(name:…:timeZone:)     @ Packages/SimpleWeatherCore/Sources/WeatherCore/Domain/PlaceCandidate.swift:1   -- failable; validates
+
+- GeocodingService.searchLocations(for:)         @ SimpleWeather/Services/GeocodingService.swift:11   -- CLGeocoder, 10 s TaskGroup timeout
+</script>
+    </doc-calls>
+    <doc-claim at="Packages/SimpleWeatherCore/Sources/WeatherLive/PlaceSearchClient.swift:1">
+      <p><b>PlaceSearchClient.swift</b> · search()</p>
+      <doc-code title="PlaceSearchClient.swift · sketch" lang="swift">
+<script type="text/plain">
+import MapKit
+import WeatherCore
+
+struct PlaceSearchClient: Sendable {
+    func search(_ query: String) async throws(WeatherFetchError) -> [PlaceCandidate] {
+        let request = MKLocalSearch.Request()
+        request.naturalLanguageQuery = query
+        request.resultTypes = .address                 // cities and addresses, not shops
+        do {
+            let items = try await MKLocalSearch(request: request).start().mapItems
+            return items.compactMap { item in          // field copy only
+                PlaceCandidate(name: item.name,
+                               locality: item.placemark.locality,
+                               region: item.placemark.administrativeArea,
+                               country: item.placemark.country,
+                               latitude: item.placemark.coordinate.latitude,
+                               longitude: item.placemark.coordinate.longitude,
+                               timeZone: item.timeZone)
+            }
+        } catch {
+            throw WeatherFetchError(error)             // pure mapping, see 3.3
+        }
+    }
+}
+</script>
+      </doc-code>
+    </doc-claim>
+  </doc-claim>
+
+  <doc-claim>
+    <p>The reducer drops results for an old query.</p>
+    <doc-code title="SearchFeature.swift · sketch" lang="swift">
+<script type="text/plain">
+case let .resultsLoaded(query, results):
+    guard s.status == .searching(query) else { return Reduced(s) }   // a newer query won
+    return Reduced(s.with(results: results, status: .idle))
+</script>
+    </doc-code>
+  </doc-claim>
+
+  <doc-claim>
+    <p>MapKit errors become a <code>WeatherFetchError</code> value.</p>
+    <doc-code title="WeatherFetchError+System.swift · sketch" lang="swift">
+<script type="text/plain">
+extension WeatherFetchError {
+    init(_ error: any Error) {
+        switch error {
+        case let e as URLError where e.code == .timedOut:     self = .timedOut
+        case is URLError:                                    self = .offline
+        case let e as MKError where e.code == .placemarkNotFound: self = .noResults
+        case let e as MKError where e.code == .loadingThrottled:  self = .throttled
+        case let e as BoundaryError:                         self = .malformed(e)
+        default:                                             self = .malformed(.unknown)
+        }
+    }
+}
+</script>
+      <doc-pin line="2" title="Equatable, so reducers can compare it"></doc-pin>
+    </doc-code>
+  </doc-claim>
+</doc-claim>
+
+<!-- ═════ 4 · PLACES ═════ -->
+<doc-claim>
+  <p>Saved places stay in SwiftData behind one actor.</p>
+  <doc-mock frame="none" w="360"><template>
+<div class="ui"><div class="nav"><span>Done</span><span>+</span></div><div class="title" style="font-size:18px">Locations</div>
+<div class="sec">Current Location</div>
+<div class="row"><span>Use Current Location<small>Always shows weather for your current location</small></span><span class="ok">✓</span></div>
+<div class="sec">Saved Locations</div>
+<div class="row" data-ref="saved"><span>Toronto, ON, Canada<small>43.6532, -79.3832</small></span><span></span></div>
+<div class="row"><span>Vancouver, BC, Canada<small>49.2827, -123.1207</small></span><span></span></div>
+</div></template>
+    <doc-pin ref="saved" anchor="r" title="Unchanged screen">The data now comes from PlacesFeature.State.</doc-pin>
+  </doc-mock>
+
+  <doc-claim>
+    <p><code>PlaceRepository</code> owns the context. Model objects stay inside it.</p>
+    <doc-code title="PlaceRepository.swift · sketch" lang="swift">
+<script type="text/plain">
+@ModelActor
+actor PlaceRepository {
+    func loadSaved() throws -> [Place] {
+        try modelContext.fetch(FetchDescriptor<SavedLocation>())
+            .filter { !$0.isCurrentLocation }
+            .compactMap(Place.init(model:))           // values out
+    }
+    func save(_ place: Place) throws {
+        modelContext.insert(SavedLocation(place))     // values in
+        try modelContext.save()
+    }
+}
+</script>
+      <doc-pin line="6" title="No @Model object leaves the actor"></doc-pin>
+    </doc-code>
+  </doc-claim>
+
+  <doc-claim>
+    <p>A place within 1 km of a saved place is a duplicate.</p>
+    <doc-code title="Places.swift · sketch" lang="swift">
+<script type="text/plain">
+public func isDuplicate(_ c: Coordinate, in saved: [Place],
+                        tolerance meters: Double = 1_000) -> Bool {
+    saved.contains { haversineMeters($0.coordinate, c) <= meters }
+}
+</script>
+    </doc-code>
+    <doc-note tone="ok"><strong>Decided · D4</strong> A place within 1 km of a saved place is a duplicate.</doc-note>
+    <doc-claim at="SimpleWeather/Services/LocationStorage.swift:40">
+      <p><b>LocationStorage.swift:40</b> · the rule today</p>
+      <doc-code src="SimpleWeather/Services/LocationStorage.swift" lines="40-48" hl="41-44">
+        <doc-pin line="42" tone="warn" title="Exact Double equality"></doc-pin>
+      </doc-code>
+    </doc-claim>
+  </doc-claim>
+
+  <doc-claim>
+    <p>Staleness takes the time as an argument.</p>
+    <doc-code title="Staleness.swift · sketch" lang="swift">
+<script type="text/plain">
+public func isStale(cachedAt: Date, now: Date, maxAge: TimeInterval = 24 * 60 * 60) -> Bool {
+    now.timeIntervalSince(cachedAt) > maxAge
+}
+</script>
+    </doc-code>
+    <doc-claim at="SimpleWeather/Models/CachedLocation.swift:21">
+      <p><b>CachedLocation.swift:21</b> · isStale reads the clock</p>
+      <doc-code src="SimpleWeather/Models/CachedLocation.swift" lines="21-24" hl="23"></doc-code>
+    </doc-claim>
+  </doc-claim>
+</doc-claim>
+
+<!-- ═════ 5 · TESTS ═════ -->
+<doc-claim>
+  <p>Each rule has a test without a clock, a network or a mock.</p>
+  <doc-mock frame="terminal" title="Packages/SimpleWeatherCore" w="470"><template><span class="dim">$</span> swift test
+<span class="g">✔</span> Suite "WeatherFeature.reduce" passed
+<span class="g">✔</span> Suite "LocationFeature.reduce" passed
+<span class="g">✔</span> Suite "SearchFeature.reduce" passed
+<span class="g">✔</span> Suite "Forecast windows" passed
+<span class="g">✔</span> Suite "PlaceCandidate rules" passed
+<span class="g">✔</span> Test run passed after <b>0.4 s</b>. <span class="dim">No simulator.</span></template></doc-mock>
+
+  <doc-claim>
+    <p>A reducer test compares values. It uses no doubles.</p>
+    <doc-code title="WeatherFeatureTests.swift · sketch" lang="swift">
+<script type="text/plain">
+@Test(arguments: [29, 31])
+func staleDataFetchesAgain(minutes: Int) {
+    let forecast = Forecast.fixture(fetchedAt: .t0)
+    let state = WeatherFeature.State(forecasts: [.toronto: .loaded(forecast)])
+    let now = Date.t0.addingTimeInterval(Double(minutes) * 60)
+
+    let r = WeatherFeature.reduce(state, .requested(.toronto, at: now, force: false))
+
+    #expect(r.effects == (minutes > 30 ? [.fetch(.toronto)] : []))
+}
+</script>
+    </doc-code>
+  </doc-claim>
+
+  <doc-claim>
+    <p>An effect test stubs only the closures it needs.</p>
+    <doc-code title="SearchEffectTests.swift · sketch" lang="swift">
+<script type="text/plain">
+@Test func offlineSearchFails() async {
+    var env = AppEnvironment.unimplemented          // any other call fails the test
+    env.searchPlaces = { _ in throw .offline }
+
+    let actions = await SearchFeature.perform(.search("Tor"), env)
+    #expect(actions == [.failed(query: "Tor", .offline)])
+}
+</script>
+    </doc-code>
+  </doc-claim>
+
+  <doc-claim>
+    <p>The app builds and passes tests after each of seven phases.</p>
+    <doc-flow caption="Each phase is one commit. Old and new code live side by side until phase 6.">
+<script type="text/plain">
+p0 = 0 · Setup / package, Store
+p1 = 1 · Rules / pure rules + tests
+p2 = 2 · WeatherKit / WeatherSnapshot, one call
+p3 = 3 · Weather / WeatherFeature, ScreenState
+p4 = 4 · Location / Location + Places features
+p5 = 5 · Search / SearchFeature, MapKit
+p6 = 6 · Clean up / Swift 6, SwiftLint, docs
+| p0 | p1 | p2 |
+| p5 | p4 | p3 |
+| p6 | .  | .  |
+p0 -> p1
+p1 -> p2
+p2 -> p3
+p3 -> p4
+p4 -> p5
+p5 -> p6
+</script>
+    </doc-flow>
+  </doc-claim>
+</doc-claim>
+
+<!-- ═════ shared · not changing ═════ -->
+<doc-claim aux="shared">
+  <p>Shared: one local package. WeatherCore imports only Foundation.</p>
+  <doc-tree caption="The compiler stops the core from importing WeatherKit, MapKit or SwiftUI.">
+<script type="text/plain">
+Packages/SimpleWeatherCore/
+  + Package.swift
+  + Sources/WeatherCore/        # Foundation only
+  +   Architecture/             # Reduced, Feature, AppEnvironment
+  +   Domain/                   # Coordinate, Place, Forecast, LoadState
+  +   Rules/                    # staleness, distance, windows, symbols
+  +   Features/                 # Location, Places, Weather, Search, App
+  +   Presentation/             # ScreenState, render(), Palette
+  +   Boundary/                 # WeatherSnapshot, geocoding DTOs
+  + Sources/WeatherLive/        # WeatherKit, MapKit, CoreLocation, SwiftData
+  + Tests/
+SimpleWeather/
+  ~ SimpleWeatherApp.swift      # one Store, injected
+  ~ Views/                      # read state, send actions
+  - ContentView.swift           # dead code today
+  - Services/                   # all five services go
+</script>
+  </doc-tree>
+  <doc-note tone="ok"><strong>Decided · D3</strong> The core is a local Swift package.</doc-note>
+  <doc-note tone="ok"><strong>Decided · D2</strong> Relay has the tag 1.0.0 at b80a056. This plan does not use Relay. The package has no dependencies.</doc-note>
+
+  <doc-claim>
+    <p>Domain values are structs and enums with no UUID() in init.</p>
+    <doc-schema id="domain" lang="swift" title="WeatherCore/Domain · sketch" caption="Each type is Equatable and Sendable.">
+<script type="text/plain">
+public struct Coordinate: Hashable, Sendable {
+    public let latitude: Double, longitude: Double
+    public init?(latitude: Double, longitude: Double)   // rejects out-of-range values
+}
+public struct Place: Identifiable, Hashable, Sendable {
+    public enum Kind: Hashable, Sendable { case current, saved }
+    public let id: PlaceID                              // from env.newPlaceID
+    public let name: PlaceName
+    public let coordinate: Coordinate
+    public let timeZone: TimeZone?
+    public let kind: Kind
+}
+public struct Forecast: Equatable, Sendable {
+    public let current: CurrentConditions
+    public let hourly: [HourSlot]                       // id is the slot Date
+    public let daily: [DaySummary]
+    public let timeZone: TimeZone
+    public let fetchedAt: Date
+}
+public enum LoadState<Value: Equatable & Sendable>: Equatable, Sendable {
+    case idle, loading(previous: Value?), loaded(Value), failed(WeatherFetchError, previous: Value?)
+}
+</script>
+    </doc-schema>
+  </doc-claim>
+
+  <doc-claim>
+    <p>The Store runs reduce on the main actor and effects off it.</p>
+    <doc-code title="Store.swift · sketch" lang="swift">
+<script type="text/plain">
+@MainActor @Observable
+final class Store<F: Feature> {
+    private(set) var state: F.State
+    private let environment: F.Environment
+
+    func send(_ action: F.Action) {
+        let r = F.reduce(state, action)
+        state = r.state
+        for effect in r.effects {
+            Task { [environment] in
+                for next in await F.perform(effect, environment) { send(next) }
+            }
+        }
+    }
+    func run(subscription: AsyncStream<F.Action>) async {   // CoreLocation events
+        for await action in subscription { send(action) }
+    }
+}
+</script>
+    </doc-code>
+  </doc-claim>
+</doc-claim>
+
+<doc-claim aux="scope">
+  <p>Not changing: WeatherKit, the SwiftData schema, the look of each screen.</p>
+  <ul>
+    <li>The WeatherKit SDK, its entitlement and the Apple Weather attribution stay (D1).</li>
+    <li><code>SavedLocation</code> and <code>CachedLocation</code> keep their schema. No migration.</li>
+    <li>Colours, animations and layout stay. Only the source of each value changes.</li>
+    <li>No watchOS target. The core package can support one later.</li>
+  </ul>
+</doc-claim>
+
+</doc-plan>
+</main>
+</body>
+</html>
