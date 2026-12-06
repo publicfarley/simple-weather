@@ -206,10 +206,10 @@
 				Base,
 			);
 			mainGroup = B4D348082DE5682700C97B9B;
+			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				C0DE00000000000000000001 /* XCLocalSwiftPackageReference "Packages/SimpleWeatherCore" */,
 			);
-			minimizedProjectReferenceProxies = 1;
 			preferredProjectObjectVersion = 77;
 			productRefGroup = B4D348122DE5682700C97B9B /* Products */;
 			projectDirPath = "";
