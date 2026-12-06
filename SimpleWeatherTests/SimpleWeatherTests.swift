@@ -414,3 +414,74 @@ private func createMockHourlyForecast() -> HourlyForecast {
         precipitationChance: 0.4
     )
 }
+
+// MARK: - WeatherService boundary tests
+import WeatherCore
+
+private actor CallCounter {
+    private(set) var count = 0
+    func increment() { count += 1 }
+}
+
+private func stubSnapshot(now: Date) -> WeatherSnapshot {
+    let c = { (v: Double) in Measurement(value: v, unit: UnitTemperature.celsius) }
+    return WeatherSnapshot(
+        current: .init(date: now, temperature: c(20), apparentTemperature: c(19),
+                       windSpeed: .init(value: 2, unit: .metersPerSecond), windDirection: nil, humidity: 0.4,
+                       uvIndex: 7, conditionRaw: "clear", conditionDescription: "Clear", symbolName: "sun.max",
+                       precipitationIntensity: nil, pressure: .init(value: 1010, unit: .hectopascals)),
+        hourly: (1...30).map {
+            .init(date: now.addingTimeInterval(Double($0) * 3600), temperature: c(18), conditionRaw: "clear",
+                  conditionDescription: "Clear", symbolName: "sun.max", precipitationChance: 0.2)
+        },
+        daily: (0..<10).map {
+            .init(date: Calendar.current.startOfDay(for: now).addingTimeInterval(Double($0) * 86_400),
+                  high: c(25), low: c(12), conditionRaw: "clear", conditionDescription: "Clear",
+                  symbolName: "sun.max", precipitationChance: 0.1)
+        }
+    )
+}
+
+@Suite("WeatherService boundary")
+struct WeatherServiceBoundaryTests {
+    @Test("one client call per refresh, windows applied, symbol filled")
+    @MainActor
+    func singleCall() async {
+        let counter = CallCounter()
+        let now = Date()
+        let service = WeatherService(
+            client: WeatherClient { _ in await counter.increment(); return stubSnapshot(now: now) },
+            now: { now }
+        )
+        await service.fetchWeather(for: CLLocation(latitude: 43.65, longitude: -79.38))
+
+        #expect(await counter.count == 1)
+        #expect(service.weatherError == nil)
+        #expect(service.currentWeather?.conditionSymbolName == "sun.max.fill")
+        #expect(service.currentWeather?.uvIndexCategory == "High")
+        #expect(service.dailyForecast?.count == 7)
+        #expect((service.hourlyForecast?.count ?? 0) <= 12)
+    }
+
+    @Test("client failure sets error and leaves no data")
+    @MainActor
+    func failure() async {
+        let service = WeatherService(client: WeatherClient { _ in throw WeatherFetchError.offline })
+        await service.fetchWeather(for: CLLocation(latitude: 43.65, longitude: -79.38))
+
+        #expect(service.weatherError as? WeatherFetchError == .offline)
+        #expect(service.currentWeather == nil)
+        #expect(service.isLoadingCurrentWeather == false)
+    }
+
+    @Test("invalid coordinate is rejected before calling the client")
+    @MainActor
+    func invalidCoordinate() async {
+        let counter = CallCounter()
+        let service = WeatherService(client: WeatherClient { _ in await counter.increment(); return stubSnapshot(now: Date()) })
+        await service.fetchWeather(for: CLLocation(latitude: 200, longitude: 0))
+
+        #expect(await counter.count == 0)
+        #expect(service.weatherError != nil)
+    }
+}
