@@ -1,101 +1,60 @@
 import SwiftUI
 import WeatherCore
 
+/// The Locations sheet: one card per place, "My Location" first, then saved places.
+/// Every card is tappable; the selected one carries a checkmark.
 struct LocationListView: View {
     @Environment(Store<AppFeature>.self) private var store
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     @State private var showingAddLocation = false
 
     private var places: PlacesFeature.State { store.state.places }
     private var location: LocationFeature.State { store.state.location }
 
     var body: some View {
-        NavigationView {
-            List {
-                Section {
-                    Button(action: {
-                        store.dispatch(.useCurrentLocationTapped(at: Date()))
-                        dismiss()
-                    }) {
-                        HStack {
-                            Image(systemName: "location.fill")
-                                .foregroundColor(.white)
-                                .font(.system(size: 16, weight: .semibold))
-                                .frame(width: 28, height: 28)
-                                .background(Color.blue)
-                                .clipShape(Circle())
-                            
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Use Current Location")
-                                    .font(.headline)
-                                    .foregroundColor(.primary)
-                                
-                                Text("Always shows weather for your current location")
-                                    .font(.caption)
-                                    .foregroundColor(.secondary)
-                            }
-                            
-                            Spacer()
-                            
-                            if location.isLocating {
-                                ProgressView()
-                                    .scaleEffect(0.8)
-                            } else if places.selected?.kind == .current {
-                                Image(systemName: "checkmark")
-                                    .foregroundColor(.blue)
-                                    .font(.headline)
-                            }
-                        }
-                        .padding(.vertical, 4)
-                    }
-                    .buttonStyle(PlainButtonStyle())
-                } header: {
-                    Text("Current Location")
-                } footer: {
-                    if let failure = location.failure {
-                        Text(failure.message)
-                            .foregroundColor(.red)
-                    } else {
-                        Text("This is the recommended option for most accurate weather information.")
-                    }
-                }
-                
-                if let current = places.current {
-                    Section("Detected Location") {
-                        LocationRow(place: current, isSelected: false) {
-                            // Shown for reference; use the button above to select it.
-                        }
-                        .disabled(true)
-                        .opacity(0.7)
-                    }
-                }
-
-                if !places.saved.isEmpty {
-                    Section("Saved Locations") {
+        NavigationStack {
+            TimelineView(.everyMinute) { context in
+                List {
+                    Section {
+                        currentCard(now: context.date)
                         ForEach(places.saved) { place in
-                            LocationRow(place: place, isSelected: places.selected?.id == place.id) {
+                            Button {
                                 store.dispatch(.selected(place.id, at: Date()))
                                 dismiss()
+                            } label: {
+                                LocationCard(model: model(for: place, now: context.date), now: context.date)
                             }
+                            .cardRow()
                         }
                         .onDelete { store.dispatch(.places(.remove(at: $0))) }
+                    } footer: {
+                        if !places.saved.isEmpty {
+                            Text("Swipe left on a place to remove it.")
+                        }
+                    }
+
+                    Section {
+                        Button {
+                            showingAddLocation = true
+                        } label: {
+                            Label("Add a Place", systemImage: "plus")
+                        }
                     }
                 }
             }
             .navigationTitle("Locations")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button("Done") {
-                        dismiss()
-                    }
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Done") { dismiss() }
                 }
-                
-                ToolbarItem(placement: .navigationBarTrailing) {
+                ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         showingAddLocation = true
                     } label: {
                         Image(systemName: "plus")
+                            .accessibilityLabel("Add a Place")
                     }
                 }
             }
@@ -103,42 +62,213 @@ struct LocationListView: View {
         .sheet(isPresented: $showingAddLocation) {
             LocationSearchView()
         }
+        .onAppear { store.dispatch(.locationsOpened(at: Date())) }
+        // A place added from search gets its card summary straight away.
+        .onChange(of: places.saved) { store.dispatch(.locationsOpened(at: Date())) }
+    }
+
+    private func model(for place: Place, now: Date) -> LocationCardModel {
+        LocationCardModel(place: place, summary: store.state.cardSummary(for: place.coordinate, now: now),
+                          isSelected: places.selected?.id == place.id)
+    }
+
+    @ViewBuilder
+    private func currentCard(now: Date) -> some View {
+        if let current = places.current {
+            Button {
+                store.dispatch(.useCurrentLocationTapped(at: Date()))
+                dismiss()
+            } label: {
+                LocationCard(model: model(for: current, now: now), now: now)
+            }
+            .cardRow()
+        } else if location.failure == .denied {
+            Button {
+                if let url = URL(string: "app-settings:") { openURL(url) }
+            } label: {
+                LocationStatusCard(message: "Location access is off", isError: true, trailing: .settings)
+            }
+            .cardRow()
+        } else if location.failure != nil {
+            Button {
+                store.dispatch(.useCurrentLocationTapped(at: Date()))
+            } label: {
+                LocationStatusCard(message: "Couldn't find you. Tap to retry.", isError: false, trailing: .none)
+            }
+            .cardRow()
+        } else {
+            LocationStatusCard(message: "Locating…", isError: false, trailing: .progress)
+                .cardRow()
+        }
     }
 }
 
-struct LocationRow: View {
-    let place: Place
-    let isSelected: Bool
-    let onTap: () -> Void
-    
+// MARK: - Cards
+
+private enum CardMetrics {
+    static let padding: CGFloat = 16
+    static let cornerRadius: CGFloat = 16
+    static let rowSpacing: CGFloat = 4
+}
+
+private extension View {
+    /// A card as a list row: no separator or row background, so the card's own shape shows,
+    /// while swipe-to-delete keeps working.
+    func cardRow() -> some View {
+        buttonStyle(.plain)
+            .listRowInsets(EdgeInsets(top: CardMetrics.rowSpacing, leading: 0,
+                                      bottom: CardMetrics.rowSpacing, trailing: 0))
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+    }
+
+    func cardBackground() -> some View {
+        padding(CardMetrics.padding)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(.secondarySystemGroupedBackground),
+                        in: .rect(cornerRadius: CardMetrics.cornerRadius))
+            .contentShape(.rect(cornerRadius: CardMetrics.cornerRadius))
+    }
+}
+
+struct LocationCard: View {
+    let model: LocationCardModel
+    let now: Date
+
     var body: some View {
-        HStack {
+        HStack(alignment: .top, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(place.name)
-                    .font(.headline)
-                
-                if place.kind == .current {
-                    Text("Current Location")
-                        .font(.caption)
-                        .foregroundColor(.blue)
-                } else {
-                    Text("\(place.coordinate.latitude, specifier: "%.4f"), \(place.coordinate.longitude, specifier: "%.4f")")
-                        .font(.caption)
-                        .foregroundColor(.secondary)
+                HStack(spacing: 6) {
+                    Text(model.title)
+                        .font(.headline)
+                    if model.isCurrent {
+                        Image(systemName: "location.fill")
+                            .font(.caption)
+                            .foregroundStyle(.tint)
+                            .accessibilityHidden(true)
+                    }
+                }
+                // One line: a long region truncates, the local time never does.
+                HStack(spacing: 0) {
+                    if !model.detail.isEmpty {
+                        Text(model.detail)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    if let time = model.localTime(at: now) {
+                        Text(model.detail.isEmpty ? time : " · \(time)")
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                }
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                conditionLine
+                    .padding(.top, 8)
+            }
+
+            Spacer(minLength: 8)
+
+            VStack(alignment: .trailing, spacing: 4) {
+                Text(temperature)
+                    .font(.largeTitle)
+                    .fontWeight(.light)
+                    .foregroundStyle(isPending ? .tertiary : .primary)
+                Spacer(minLength: 0)
+                if case let .shown(_, highLow?, _, _) = model.weather {
+                    Text(highLow)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                 }
             }
-            
+
+            // Always laid out, so temperatures line up whether or not a card is selected.
+            Image(systemName: "checkmark")
+                .font(.headline)
+                .foregroundStyle(.tint)
+                .padding(.top, 2)
+                .opacity(model.isSelected ? 1 : 0)
+                .accessibilityHidden(true)
+        }
+        // Equal-height columns: the high/low sits level with the condition line on every card.
+        .fixedSize(horizontal: false, vertical: true)
+        .cardBackground()
+        // One spoken label built from the model, rather than merging the child views.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(model.accessibilityLabel(at: now))
+        .accessibilityAddTraits(model.isSelected ? [.isButton, .isSelected] : .isButton)
+    }
+
+    @ViewBuilder
+    private var conditionLine: some View {
+        switch model.weather {
+        case let .shown(_, _, condition, symbolName):
+            HStack(spacing: 6) {
+                // Multicolor symbols draw white parts that vanish on a white card.
+                Image(systemName: symbolName)
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 20, height: 18)
+                Text(condition)
+            }
+            .font(.subheadline)
+        case .unavailable:
+            Text("Weather unavailable")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        case .pending:
+            EmptyView()
+        }
+    }
+
+    private var temperature: String {
+        if case let .shown(temperature, _, _, _) = model.weather { return temperature }
+        return "—°"
+    }
+
+    private var isPending: Bool {
+        if case .shown = model.weather { return false }
+        return true
+    }
+}
+
+/// The "My Location" card before there is a place to show: locating, access off, or failed.
+private struct LocationStatusCard: View {
+    enum Trailing { case none, progress, settings }
+
+    let message: String
+    let isError: Bool
+    let trailing: Trailing
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text("My Location")
+                        .font(.headline)
+                    Image(systemName: "location.fill")
+                        .font(.caption)
+                        .foregroundStyle(.tint)
+                        .accessibilityHidden(true)
+                }
+                Text(message)
+                    .font(.subheadline)
+                    .foregroundStyle(isError ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+            }
             Spacer()
-            
-            if isSelected {
-                Image(systemName: "checkmark")
-                    .foregroundColor(.blue)
-                    .font(.headline)
+            switch trailing {
+            case .none: EmptyView()
+            case .progress: ProgressView()
+            case .settings:
+                Text("Settings")
+                    .font(.subheadline)
+                    .fontWeight(.medium)
+                    .foregroundStyle(.tint)
             }
         }
-        .contentShape(Rectangle())
-        .onTapGesture {
-            onTap()
-        }
+        .cardBackground()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("My Location, \(message)")
+        .accessibilityAddTraits(trailing == .progress ? [] : .isButton)
     }
 }

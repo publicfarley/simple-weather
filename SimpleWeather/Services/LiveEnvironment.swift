@@ -29,7 +29,8 @@ struct LiveDependencies {
                 loadSavedPlaces: { try await repository.loadSaved() },
                 savePlace: { try await repository.add($0) },
                 deletePlaces: { try await repository.remove($0) },
-                reverseGeocode: { await reverseGeocodeName($0) }
+                saveTimeZone: { try await repository.setTimeZone($1, for: $0) },
+                reverseGeocode: { await WeatherLive.reverseGeocode($0) }
             ),
             search: SearchEnvironment(search: SearchEnvironment.mapKit())
         )
@@ -55,7 +56,8 @@ extension AppEnvironment {
                 saveFix: { _ in }, sleep: { _ in }
             ),
             places: PlacesEnvironment(
-                loadSavedPlaces: { [] }, savePlace: { _ in }, deletePlaces: { _ in }, reverseGeocode: { _ in nil }
+                loadSavedPlaces: { [] }, savePlace: { _ in }, deletePlaces: { _ in }, saveTimeZone: { _, _ in },
+                reverseGeocode: { _ in nil }
             ),
             search: SearchEnvironment(search: { _ in [] })
         )

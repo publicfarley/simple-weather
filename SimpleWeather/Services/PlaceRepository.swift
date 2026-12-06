@@ -15,7 +15,8 @@ actor PlaceRepository {
         let rows = try modelContext.fetch(FetchDescriptor<SavedLocation>(predicate: #Predicate { !$0.isCurrentLocation }))
         return rows.compactMap { row in
             Coordinate(latitude: row.latitude, longitude: row.longitude).map {
-                Place(id: PlaceID(rawValue: row.id), name: row.name, coordinate: $0, kind: .saved)
+                Place(id: PlaceID(rawValue: row.id), name: row.name, coordinate: $0, kind: .saved,
+                      timeZone: row.timeZoneIdentifier.flatMap(TimeZone.init(identifier:)))
             }
         }
     }
@@ -26,7 +27,16 @@ actor PlaceRepository {
             coordinate: .init(latitude: place.coordinate.latitude, longitude: place.coordinate.longitude)
         )
         row.id = place.id.rawValue
+        row.timeZoneIdentifier = place.timeZone?.identifier
         modelContext.insert(row)
+        try modelContext.save()
+    }
+
+    func setTimeZone(_ zone: TimeZone, for id: PlaceID) throws {
+        let raw = id.rawValue
+        for row in try modelContext.fetch(FetchDescriptor<SavedLocation>(predicate: #Predicate { $0.id == raw })) {
+            row.timeZoneIdentifier = zone.identifier
+        }
         try modelContext.save()
     }
 

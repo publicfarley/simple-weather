@@ -9,6 +9,8 @@ final class SavedLocation {
     var latitude: Double
     var longitude: Double
     var isCurrentLocation: Bool
+    /// IANA identifier, e.g. "Asia/Kolkata". Optional so rows saved before it existed still load.
+    var timeZoneIdentifier: String?
     
     var coordinate: CLLocationCoordinate2D {
         CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
