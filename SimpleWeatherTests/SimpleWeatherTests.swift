@@ -252,55 +252,6 @@ struct SavedLocationTests {
     }
 }
 
-// MARK: - WeatherService Tests
-@Suite("WeatherService Tests")
-struct WeatherServiceTests {
-    
-    @Test("WeatherService initialization")
-    @MainActor
-    func weatherServiceInitialization() {
-        let weatherService = WeatherService()
-        
-        #expect(weatherService.currentWeather == nil)
-        #expect(weatherService.dailyForecast == nil)
-        #expect(weatherService.hourlyForecast == nil)
-        #expect(weatherService.isLoadingCurrentWeather == false)
-        #expect(weatherService.isLoadingForecast == false)
-        #expect(weatherService.weatherError == nil)
-    }
-    
-    @Test("LocationWeatherData structure")
-    func locationWeatherDataStructure() {
-        let currentWeather = createMockCurrentWeather()
-        let dailyForecast = [createMockDailyForecast()]
-        let hourlyForecast = [createMockHourlyForecast()]
-        let timestamp = Date()
-        
-        let locationData = WeatherService.LocationWeatherData(
-            currentWeather: currentWeather,
-            dailyForecast: dailyForecast,
-            hourlyForecast: hourlyForecast,
-            lastUpdated: timestamp
-        )
-        
-        #expect(locationData.currentWeather.temperature.value > 0)
-        #expect(locationData.dailyForecast.count == 1)
-        #expect(locationData.hourlyForecast.count == 1)
-        #expect(locationData.lastUpdated == timestamp)
-    }
-    
-    @Test("Cache validity check")
-    @MainActor
-    func cacheValidityCheck() {
-        let weatherService = WeatherService()
-        let location = SavedLocation(name: "Test City", coordinate: CLLocationCoordinate2D(latitude: 0, longitude: 0))
-        
-        // Initially no cached data
-        let cachedData = weatherService.getCachedWeather(for: location)
-        #expect(cachedData == nil)
-    }
-}
-
 // MARK: - Data Model Tests
 @Suite("Weather Data Models Tests")
 struct WeatherDataModelTests {
@@ -418,10 +369,7 @@ private func createMockHourlyForecast() -> HourlyForecast {
 // MARK: - WeatherService boundary tests
 import WeatherCore
 
-private actor CallCounter {
-    private(set) var count = 0
-    func increment() { count += 1 }
-}
+private let stubCalendar: Calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = .gmt; return c }()
 
 private func stubSnapshot(now: Date) -> WeatherSnapshot {
     let c = { (v: Double) in Measurement(value: v, unit: UnitTemperature.celsius) }
@@ -435,53 +383,44 @@ private func stubSnapshot(now: Date) -> WeatherSnapshot {
                   conditionDescription: "Clear", symbolName: "sun.max", precipitationChance: 0.2)
         },
         daily: (0..<10).map {
-            .init(date: Calendar.current.startOfDay(for: now).addingTimeInterval(Double($0) * 86_400),
+            .init(date: stubCalendar.startOfDay(for: now).addingTimeInterval(Double($0) * 86_400),
                   high: c(25), low: c(12), conditionRaw: "clear", conditionDescription: "Clear",
                   symbolName: "sun.max", precipitationChance: 0.1)
         }
     )
 }
 
-@Suite("WeatherService boundary")
-struct WeatherServiceBoundaryTests {
-    @Test("one client call per refresh, windows applied, symbol filled")
-    @MainActor
-    func singleCall() async {
-        let counter = CallCounter()
-        let now = Date()
-        let service = WeatherService(
-            client: WeatherClient { _ in await counter.increment(); return stubSnapshot(now: now) },
-            now: { now }
-        )
-        await service.fetchWeather(for: CLLocation(latitude: 43.65, longitude: -79.38))
+@Suite("Display mapping from ForecastViewData")
+struct DisplayMappingTests {
+    private let gmt = stubCalendar
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
-        #expect(await counter.count == 1)
-        #expect(service.weatherError == nil)
-        #expect(service.currentWeather?.conditionSymbolName == "sun.max.fill")
-        #expect(service.currentWeather?.uvIndexCategory == "High")
-        #expect(service.dailyForecast?.count == 7)
-        #expect((service.hourlyForecast?.count ?? 0) <= 12)
+    private func viewData() throws -> ForecastViewData {
+        let forecast = try Forecast(snapshot: stubSnapshot(now: now), fetchedAt: now)
+        return ForecastViewData(forecast, now: now, calendar: gmt)
     }
 
-    @Test("client failure sets error and leaves no data")
-    @MainActor
-    func failure() async {
-        let service = WeatherService(client: WeatherClient { _ in throw WeatherFetchError.offline })
-        await service.fetchWeather(for: CLLocation(latitude: 43.65, longitude: -79.38))
-
-        #expect(service.weatherError as? WeatherFetchError == .offline)
-        #expect(service.currentWeather == nil)
-        #expect(service.isLoadingCurrentWeather == false)
+    @Test("current weather carries the filled symbol, UV category and chances")
+    func current() throws {
+        let data = try viewData()
+        let current = CurrentWeather(data)
+        #expect(current.conditionSymbolName == "sun.max.fill")
+        #expect(current.uvIndexCategory == "High")
+        #expect(current.precipitationChanceToday == data.precipitationChanceToday)
+        #expect(current.id == current.date)
     }
 
-    @Test("invalid coordinate is rejected before calling the client")
-    @MainActor
-    func invalidCoordinate() async {
-        let counter = CallCounter()
-        let service = WeatherService(client: WeatherClient { _ in await counter.increment(); return stubSnapshot(now: Date()) })
-        await service.fetchWeather(for: CLLocation(latitude: 200, longitude: 0))
+    @Test("windows are applied: at most 7 days and 12 hours")
+    func windows() throws {
+        let data = try viewData()
+        #expect(data.dailyForecasts(now: now, calendar: gmt).count == 7)
+        #expect(data.hourlyForecasts.count <= 12)
+    }
 
-        #expect(await counter.count == 0)
-        #expect(service.weatherError != nil)
+    @Test("only today's row carries the rest-of-day chance")
+    func todayOnly() throws {
+        let rows = try viewData().dailyForecasts(now: now, calendar: gmt)
+        #expect(rows.filter { $0.precipitationChanceToday != nil }.count == 1)
+        #expect(rows.first?.precipitationChanceToday != nil)
     }
 }

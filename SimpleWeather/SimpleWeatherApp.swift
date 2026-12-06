@@ -7,6 +7,8 @@
 
 import SwiftUI
 import SwiftData
+import WeatherCore
+import WeatherLive
 
 @main
 struct SimpleWeatherApp: App {
@@ -17,6 +19,10 @@ struct SimpleWeatherApp: App {
     @State private var locationCache: LocationCache?
     @State private var locationManager: LocationManager?
     @State private var geocodingService: GeocodingService?
+    @State private var weatherStore = Store<AppFeature>(
+        initial: .init(),
+        environment: WeatherEnvironment(client: .weatherKit(), now: { Date() })
+    )
     
     init() {
         do {
@@ -47,6 +53,7 @@ struct SimpleWeatherApp: App {
                             .environment(locationStorage)
                             .environment(locationManager)
                             .environment(geocodingService)
+                            .environment(weatherStore)
                     } else {
                         ProgressView("Loading...")
                     }

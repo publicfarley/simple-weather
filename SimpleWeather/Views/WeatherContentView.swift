@@ -1,19 +1,42 @@
 import SwiftUI
 import CoreLocation
 import SwiftData
+import WeatherCore
+import WeatherLive
 
 struct WeatherContentView: View {
     let location: SavedLocation
     var locationManager: LocationManager
-    @ObservedObject var weatherService: WeatherService
     @Binding var showingAbout: Bool
-    
+
+    @Environment(Store<AppFeature>.self) private var store
     @Environment(\.scenePhase) private var scenePhase
-    @State private var previousScenePhase: ScenePhase = .inactive
-    @State private var lastRefresh = Date.distantPast
     @State private var animateCurrentWeather = false
     @State private var animateHourlyWeather = false
-    
+
+    private var locationStatus: LocationStatus {
+        guard location.isCurrentLocation else {
+            return Coordinate(latitude: location.latitude, longitude: location.longitude).map(LocationStatus.ready) ?? .none
+        }
+        if locationManager.isLoading && !locationManager.didUseCachedLocation { return .locating }
+        if let error = locationManager.locationError { return .unavailable(error.localizedDescription) }
+        let coordinate = locationManager.location?.coreCoordinate
+            ?? Coordinate(latitude: location.latitude, longitude: location.longitude)
+        return coordinate.map(LocationStatus.ready) ?? .none
+    }
+
+    private var screen: ScreenState {
+        ScreenState.render(location: locationStatus, weather: store.state.weather, now: Date(), calendar: .current)
+    }
+
+    private var requestedCoordinate: Coordinate? {
+        if case let .ready(coordinate) = locationStatus { coordinate } else { nil }
+    }
+
+    private var shownFetchDate: Date? {
+        if case let .showing(data, _) = screen { data.fetchedAt } else { nil }
+    }
+
     var body: some View {
         Group {
             if showingAbout {
@@ -25,41 +48,24 @@ struct WeatherContentView: View {
                             }
                         }
                     }
-            } else if location.isCurrentLocation && locationManager.isLoading && !locationManager.didUseCachedLocation {
-                loadingLocationView
-            } else if weatherService.isLoadingCurrentWeather || weatherService.isLoadingForecast {
-                loadingWeatherView
-            } else if location.isCurrentLocation, let error = locationManager.locationError {
-                locationUnavailableView(error: error)
             } else {
-                if let current = weatherService.currentWeather {
-                    weatherDisplayView(current: current, forecast: weatherService.dailyForecast)
-                } else if !weatherService.isLoadingCurrentWeather && !weatherService.isLoadingForecast {
-                    noWeatherDataView
-                } else {
-                    loadingWeatherView
+                switch screen {
+                case .empty, .loading: loadingWeatherView
+                case .locating: loadingLocationView
+                case let .locationUnavailable(message): locationUnavailableView(message: message)
+                case .noData: noWeatherDataView
+                case let .showing(data, _): weatherDisplayView(data)
                 }
             }
         }
-        .onAppear {
-            Task {
-                await fetchWeatherIfNeeded()
-            }
+        .task(id: requestedCoordinate) {
+            await request(force: false)
         }
-        .onChange(of: weatherService.currentWeather) { _, _ in
-            // Reset and trigger animation when weather data changes
+        .onChange(of: shownFetchDate, initial: true) { _, date in
+            // Replay the entrance animation whenever new data arrives
             animateCurrentWeather = false
             animateHourlyWeather = false
-            withAnimation {
-                animateCurrentWeather = true
-                animateHourlyWeather = true
-            }
-        }
-        .task(id: location.id) {
-            await fetchWeatherIfNeeded()
-            // Trigger animation for location changes
-            animateCurrentWeather = false
-            animateHourlyWeather = false
+            guard date != nil else { return }
             withAnimation {
                 animateCurrentWeather = true
                 animateHourlyWeather = true
@@ -70,11 +76,8 @@ struct WeatherContentView: View {
         }
         .onChange(of: scenePhase) { oldPhase, newPhase in
             if newPhase == .active && oldPhase != .active {
-                Task {
-                    await refreshWeather()
-                }
+                Task { await request(force: false) }
             }
-            previousScenePhase = newPhase
         }
         .toolbar {
             if !showingAbout {
@@ -88,49 +91,17 @@ struct WeatherContentView: View {
             }
         }
     }
-    
-    private func fetchWeatherIfNeeded() async {
-        // Check for cached data first
-        if let cachedData = weatherService.getCachedWeather(for: location) {
-            weatherService.currentWeather = cachedData.currentWeather
-            weatherService.dailyForecast = cachedData.dailyForecast
-            weatherService.hourlyForecast = cachedData.hourlyForecast
-        }
-        
-        // For current location, update coordinates if needed
-        if location.isCurrentLocation, let currentLocation = locationManager.location {
-            let updatedLocation = SavedLocation(
-                name: location.name,
-                coordinate: currentLocation.coordinate,
-                isCurrentLocation: true
-            )
-            await weatherService.fetchWeather(for: updatedLocation)
-        } else {
-            await weatherService.fetchWeather(for: location)
-        }
+
+    private func request(force: Bool) async {
+        guard let coordinate = requestedCoordinate else { return }
+        await store.send(.weather(.requested(coordinate, at: Date(), force: force)))
     }
-    
+
     private func refreshWeather() async {
-        // Reset animation state for refresh
-        animateCurrentWeather = false
-        animateHourlyWeather = false
-        
-        if location.isCurrentLocation {
-            locationManager.requestLocation()
-            // Wait briefly for location update
-            try? await Task.sleep(nanoseconds: 1_000_000_000)
-        }
-        
-        await fetchWeatherIfNeeded()
-        lastRefresh = Date()
-        
-        // Trigger animation after refresh
-        withAnimation {
-            animateCurrentWeather = true
-            animateHourlyWeather = true
-        }
+        if location.isCurrentLocation { locationManager.requestLocation() }
+        await request(force: true)
     }
-    
+
     // MARK: - Subviews
     
     private var loadingLocationView: some View {
@@ -177,21 +148,15 @@ struct WeatherContentView: View {
         .padding()
     }
     
-    private func locationUnavailableView(error: Error? = nil) -> some View {
+    private func locationUnavailableView(message: String) -> some View {
         VStack(spacing: 20) {
             Text("Location Unavailable")
                 .font(.title2)
                 .fontWeight(.semibold)
             
-            if let error = error {
-                Text(error.localizedDescription)
-                    .multilineTextAlignment(.center)
-                    .foregroundColor(.secondary)
-            } else {
-                Text("We couldn't determine your location. Please make sure location services are enabled for this app.")
-                    .multilineTextAlignment(.center)
-                    .foregroundColor(.secondary)
-            }
+            Text(message)
+                .multilineTextAlignment(.center)
+                .foregroundColor(.secondary)
             
             Button("Open Settings") {
                 if let url = URL(string: UIApplication.openSettingsURLString) {
@@ -204,8 +169,11 @@ struct WeatherContentView: View {
         .padding()
     }
     
-    private func weatherDisplayView(current: CurrentWeather, forecast: [DailyForecast]?) -> some View {
-        ScrollView {
+    private func weatherDisplayView(_ data: ForecastViewData) -> some View {
+        let current = CurrentWeather(data)
+        let forecast = data.dailyForecasts(now: Date(), calendar: .current)
+        let hourlyForecast = data.hourlyForecasts
+        return ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 CurrentWeatherView(
                     currentWeather: current,
@@ -218,7 +186,7 @@ struct WeatherContentView: View {
                 .scaleEffect(animateCurrentWeather ? 1.0 : 0.95)
                 .animation(.spring(response: 0.8, dampingFraction: 0.8).delay(0.2), value: animateCurrentWeather)
                 
-                if let hourlyForecast = weatherService.hourlyForecast, !hourlyForecast.isEmpty {
+                if !hourlyForecast.isEmpty {
                     HourlyWeatherView(hourlyForecasts: hourlyForecast)
                         .opacity(animateHourlyWeather ? 1.0 : 0.0)
                         .offset(y: animateHourlyWeather ? 0 : 30)
@@ -226,7 +194,7 @@ struct WeatherContentView: View {
                         .animation(.spring(response: 0.8, dampingFraction: 0.8).delay(0.4), value: animateHourlyWeather)
                 }
                 
-                if let forecast = forecast, !forecast.isEmpty {
+                if !forecast.isEmpty {
                     ForecastView(dailyForecasts: forecast)
                         .padding(.top)
                 } else {
@@ -261,11 +229,12 @@ struct WeatherContentView: View {
     let container = try! ModelContainer(for: SavedLocation.self, CachedLocation.self)
     let locationCache = LocationCache(modelContext: container.mainContext)
     let locationManager = LocationManager(locationCache: locationCache)
-    
+    let store = Store<AppFeature>(initial: .init(), environment: .init(client: .weatherKit(), now: { Date() }))
+
     WeatherContentView(
         location: sampleLocation,
         locationManager: locationManager,
-        weatherService: WeatherService(),
         showingAbout: .constant(false)
     )
+    .environment(store)
 }
