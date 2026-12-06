@@ -7,7 +7,7 @@ extension WeatherClient {
     /// WeatherKit-backed client. One combined request per refresh (current + hourly + daily).
     /// This file only copies fields into `WeatherSnapshot`; parsing and rules live in `WeatherCore`.
     public static func weatherKit(service: WeatherKit.WeatherService = .shared) -> WeatherClient {
-        WeatherClient { coordinate in
+        WeatherClient(fetch: { coordinate in
             let location = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
             do {
                 let (current, hourly, daily) = try await service.weather(
@@ -19,7 +19,17 @@ extension WeatherClient {
             } catch {
                 throw WeatherFetchError(mapping: error)
             }
-        }
+        }, fetchSummary: { coordinate in
+            // Current and daily only: a location card needs no hourly series.
+            let location = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
+            do {
+                let (current, daily) = try await service.weather(for: location, including: .current, .daily)
+                let snapshot = WeatherSnapshot(snapshot: current, hourly: [], daily: daily.forecast)
+                return WeatherSummarySnapshot(current: snapshot.current, daily: snapshot.daily)
+            } catch {
+                throw WeatherFetchError(mapping: error)
+            }
+        })
     }
 }
 

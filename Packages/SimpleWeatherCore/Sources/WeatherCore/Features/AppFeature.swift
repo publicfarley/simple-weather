@@ -24,6 +24,7 @@ public enum AppFeature: Feature {
         public var location = LocationFeature.State()
         public var places = PlacesFeature.State()
         public var search = SearchFeature.State()
+        public var summaries = SummariesFeature.State()
         public var isSplashVisible = true
         /// The time of the latest action that carried one; used for wired weather requests.
         public var clock = Date.distantPast
@@ -35,12 +36,15 @@ public enum AppFeature: Feature {
         case location(LocationFeature.Action)
         case places(PlacesFeature.Action)
         case search(SearchFeature.Action)
+        case summaries(SummariesFeature.Action)
         case appLaunched(at: Date)
         case scenePhaseBecameActive(at: Date)
         case selected(PlaceID, at: Date)
         case useCurrentLocationTapped(at: Date)
         case refreshRequested(at: Date)
         case splashTimerFinished
+        /// The Locations sheet appeared: load card summaries for every place that needs one.
+        case locationsOpened(at: Date)
     }
 
     public enum Effect: Equatable, Sendable {
@@ -48,6 +52,7 @@ public enum AppFeature: Feature {
         case location(LocationFeature.Effect)
         case places(PlacesFeature.Effect)
         case search(SearchFeature.Effect)
+        case summaries(SummariesFeature.Effect)
         case startSplashTimer(seconds: Int)
     }
 
@@ -71,6 +76,10 @@ public enum AppFeature: Feature {
         func search(_ a: SearchFeature.Action) {
             let r = SearchFeature.reduce(s.search, a); s.search = r.state; effects += r.effects.map(Effect.search)
         }
+        func summaries(_ a: SummariesFeature.Action) {
+            let r = SummariesFeature.reduce(s.summaries, a); s.summaries = r.state
+            effects += r.effects.map(Effect.summaries)
+        }
 
         switch action {
         case let .weather(a): weather(a)
@@ -81,6 +90,10 @@ public enum AppFeature: Feature {
             places(a)
             if case .add = a { search(.reset) }
         case let .search(a): search(a)
+        case let .summaries(a): summaries(a)
+        case let .locationsOpened(at):
+            s.clock = at
+            summaries(.requested(s.coordinatesNeedingSummaries(now: at), at: at))
         case let .appLaunched(at):
             s.clock = at
             effects.append(.startSplashTimer(seconds: 3))
@@ -122,9 +135,34 @@ public enum AppFeature: Feature {
         case let .location(e): return await LocationFeature.perform(e, env.location).map(Action.location)
         case let .places(e): return await PlacesFeature.perform(e, env.places).map(Action.places)
         case let .search(e): return await SearchFeature.perform(e, env.search).map(Action.search)
+        case let .summaries(e): return await SummariesFeature.perform(e, env.weather).map(Action.summaries)
         case let .startSplashTimer(seconds):
             do { try await env.location.sleep(.seconds(seconds)) } catch { return [] }
             return [.splashTimerFinished]
         }
+    }
+}
+
+extension AppFeature.State {
+    /// Every place's coordinate, current first, except those whose full forecast is fresh or loading:
+    /// their cards reuse it.
+    func coordinatesNeedingSummaries(now: Date) -> [Coordinate] {
+        var seen = Set<Coordinate>()
+        return ([places.current].compactMap { $0 } + places.saved).map(\.coordinate).filter { coordinate in
+            guard seen.insert(coordinate).inserted, !weather.inFlight.contains(coordinate) else { return false }
+            guard case let .loaded(forecast) = weather.forecasts[coordinate] else { return true }
+            return Staleness.needsRefresh(fetchedAt: forecast.fetchedAt, now: now)
+        }
+    }
+
+    /// What a location card shows: from the full forecast when it is at least as new as the summary,
+    /// otherwise the summary's own state.
+    public func cardSummary(for coordinate: Coordinate, now: Date) -> LoadState<WeatherSummary> {
+        let summary = summaries.summaries[coordinate]
+        if let forecastState = weather.forecasts[coordinate], let forecast = forecastState.value,
+           summary?.value.map({ forecast.fetchedAt >= $0.fetchedAt }) ?? true {
+            return forecastState.map { WeatherSummary(forecast: $0, now: now) }
+        }
+        return summary ?? .idle
     }
 }

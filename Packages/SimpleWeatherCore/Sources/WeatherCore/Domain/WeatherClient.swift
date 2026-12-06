@@ -4,7 +4,22 @@ import Foundation
 /// WeatherKit implementation; tests supply stubs.
 public struct WeatherClient: Sendable {
     public var fetch: @Sendable (Coordinate) async throws -> WeatherSnapshot
-    public init(fetch: @escaping @Sendable (Coordinate) async throws -> WeatherSnapshot) { self.fetch = fetch }
+    /// The smaller request behind a location card: current conditions and daily only.
+    public var fetchSummary: @Sendable (Coordinate) async throws -> WeatherSummarySnapshot
+
+    public init(fetch: @escaping @Sendable (Coordinate) async throws -> WeatherSnapshot,
+                fetchSummary: @escaping @Sendable (Coordinate) async throws -> WeatherSummarySnapshot) {
+        self.fetch = fetch
+        self.fetchSummary = fetchSummary
+    }
+
+    /// A client whose summary is cut from the full fetch; for stubs that only care about `fetch`.
+    public init(fetch: @escaping @Sendable (Coordinate) async throws -> WeatherSnapshot) {
+        self.init(fetch: fetch, fetchSummary: { coordinate in
+            let snapshot = try await fetch(coordinate)
+            return WeatherSummarySnapshot(current: snapshot.current, daily: snapshot.daily)
+        })
+    }
 }
 
 extension WeatherFetchError {

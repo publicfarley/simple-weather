@@ -54,13 +54,16 @@ public final class LocationClient: NSObject, CLLocationManagerDelegate {
     }
 }
 
-/// Reverse geocoding for the detected place. Returns nil when no name can be found.
-public func reverseGeocodeName(_ coordinate: Coordinate) async -> String? {
+/// Reverse geocoding: the display name and time zone for a coordinate. Returns nil when the lookup
+/// finds nothing; either field is nil when that part is unknown.
+public func reverseGeocode(_ coordinate: Coordinate) async -> GeocodedPlace? {
     let location = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
     guard let request = MKReverseGeocodingRequest(location: location),
-          let address = try? await request.mapItems.first?.addressRepresentations
+          let item = try? await request.mapItems.first
     else { return nil }
-    let name = PlaceName(locality: address.cityName, country: address.regionName)
-    guard name.locality != nil || name.country != nil else { return nil }
-    return name.display
+    let address = item.addressRepresentations
+    let parts = PlaceName(locality: address?.cityName, country: address?.regionName)
+    let name = parts.locality != nil || parts.country != nil ? parts.display : nil
+    guard name != nil || item.timeZone != nil else { return nil }
+    return GeocodedPlace(name: name, timeZone: item.timeZone)
 }

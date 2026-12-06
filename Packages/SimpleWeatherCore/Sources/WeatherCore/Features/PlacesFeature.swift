@@ -4,16 +4,19 @@ public struct PlacesEnvironment: Sendable {
     public var loadSavedPlaces: @Sendable () async throws -> [Place]
     public var savePlace: @Sendable (Place) async throws -> Void
     public var deletePlaces: @Sendable ([PlaceID]) async throws -> Void
-    /// Display name for a coordinate, or nil when none could be found.
-    public var reverseGeocode: @Sendable (Coordinate) async -> String?
+    public var saveTimeZone: @Sendable (PlaceID, TimeZone) async throws -> Void
+    /// Name and time zone for a coordinate, or nil when nothing could be found.
+    public var reverseGeocode: @Sendable (Coordinate) async -> GeocodedPlace?
 
     public init(loadSavedPlaces: @escaping @Sendable () async throws -> [Place],
                 savePlace: @escaping @Sendable (Place) async throws -> Void,
                 deletePlaces: @escaping @Sendable ([PlaceID]) async throws -> Void,
-                reverseGeocode: @escaping @Sendable (Coordinate) async -> String?) {
+                saveTimeZone: @escaping @Sendable (PlaceID, TimeZone) async throws -> Void,
+                reverseGeocode: @escaping @Sendable (Coordinate) async -> GeocodedPlace?) {
         self.loadSavedPlaces = loadSavedPlaces
         self.savePlace = savePlace
         self.deletePlaces = deletePlaces
+        self.saveTimeZone = saveTimeZone
         self.reverseGeocode = reverseGeocode
     }
 }
@@ -50,7 +53,8 @@ public enum PlacesFeature: Feature {
         case add(PlaceCandidate, id: PlaceID)
         case remove(at: IndexSet)
         case currentCoordinateChanged(Coordinate)
-        case currentResolved(name: String?, Coordinate)
+        case currentResolved(GeocodedPlace?, Coordinate)
+        case timeZoneResolved(PlaceID, TimeZone?)
     }
 
     public enum Effect: Equatable, Sendable {
@@ -58,6 +62,9 @@ public enum PlacesFeature: Feature {
         case persistAdd(Place)
         case persistRemove([PlaceID])
         case reverseGeocode(Coordinate)
+        /// A saved place from before time zones were stored needs one.
+        case lookUpTimeZone(PlaceID, Coordinate)
+        case persistTimeZone(PlaceID, TimeZone)
     }
 
     public typealias Environment = PlacesEnvironment
@@ -70,7 +77,7 @@ public enum PlacesFeature: Feature {
 
         case let .savedLoaded(places):
             s.saved = places
-            return Reduced(s)
+            return Reduced(s, effects: places.filter { $0.timeZone == nil }.map { .lookUpTimeZone($0.id, $0.coordinate) })
 
         case let .select(id):
             guard id == s.current?.id || s.saved.contains(where: { $0.id == id }) else { return Reduced(s) }
@@ -83,7 +90,8 @@ public enum PlacesFeature: Feature {
 
         case let .add(candidate, id):
             guard !Geo.isDuplicate(candidate.coordinate, in: s.saved.map(\.coordinate)) else { return Reduced(s) }
-            let place = Place(id: id, name: candidate.name, coordinate: candidate.coordinate, kind: .saved)
+            let place = Place(id: id, name: candidate.name, coordinate: candidate.coordinate, kind: .saved,
+                              timeZone: candidate.timeZone)
             s.saved.append(place)
             return Reduced(s, effects: [.persistAdd(place)])
 
@@ -96,13 +104,21 @@ public enum PlacesFeature: Feature {
 
         case let .currentCoordinateChanged(coordinate):
             let name = s.current?.name ?? unnamedCurrent
-            s.current = Place(id: .current, name: name, coordinate: coordinate, kind: .current)
+            s.current = Place(id: .current, name: name, coordinate: coordinate, kind: .current,
+                              timeZone: s.current?.timeZone)
             return Reduced(s, effects: [.reverseGeocode(coordinate)])
 
-        case let .currentResolved(name, coordinate):
-            guard let current = s.current, current.coordinate == coordinate, let name else { return Reduced(s) }
-            s.current = Place(id: .current, name: name, coordinate: coordinate, kind: .current)
+        case let .currentResolved(geocoded, coordinate):
+            guard let current = s.current, current.coordinate == coordinate, let geocoded,
+                  geocoded.name != nil || geocoded.timeZone != nil
+            else { return Reduced(s) }
+            s.current = current.with(name: geocoded.name, timeZone: geocoded.timeZone ?? current.timeZone)
             return Reduced(s)
+
+        case let .timeZoneResolved(id, zone):
+            guard let zone, let index = s.saved.firstIndex(where: { $0.id == id }) else { return Reduced(s) }
+            s.saved[index] = s.saved[index].with(timeZone: zone)
+            return Reduced(s, effects: [.persistTimeZone(id, zone)])
         }
     }
 
@@ -117,7 +133,12 @@ public enum PlacesFeature: Feature {
             try? await env.deletePlaces(ids)
             return []
         case let .reverseGeocode(coordinate):
-            return [.currentResolved(name: await env.reverseGeocode(coordinate), coordinate)]
+            return [.currentResolved(await env.reverseGeocode(coordinate), coordinate)]
+        case let .lookUpTimeZone(id, coordinate):
+            return [.timeZoneResolved(id, await env.reverseGeocode(coordinate)?.timeZone)]
+        case let .persistTimeZone(id, zone):
+            try? await env.saveTimeZone(id, zone)
+            return []
         }
     }
 }

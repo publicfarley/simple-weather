@@ -1,3 +1,5 @@
+import Foundation
+
 /// A place's name parts. Replaces `formatLocationName` and the navigation-title splitting.
 public struct PlaceName: Hashable, Sendable {
     public let locality: String?
@@ -24,5 +26,11 @@ public struct PlaceName: Hashable, Sendable {
     /// Same rule for names that are already stored as a joined string.
     public static func short(fromDisplay name: String) -> String {
         name.split(separator: ",", omittingEmptySubsequences: false).first.map(String.init) ?? name
+    }
+
+    /// Everything after the first component: "Mumbai, MH, India" gives "MH, India"; "Lisbon" gives "".
+    public static func detail(fromDisplay name: String) -> String {
+        name.split(separator: ",", omittingEmptySubsequences: false).dropFirst()
+            .map { $0.trimmingCharacters(in: .whitespaces) }.joined(separator: ", ")
     }
 }

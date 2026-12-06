@@ -50,23 +50,23 @@ struct PlacesFeatureTests {
     @Test("a resolved name applies; a stale one is dropped")
     func currentResolved() {
         var s = PlacesFeature.reduce(.init(), .currentCoordinateChanged(toronto)).state
-        s = PlacesFeature.reduce(s, .currentResolved(name: "Paris, France", paris)).state
+        s = PlacesFeature.reduce(s, .currentResolved(GeocodedPlace(name: "Paris, France", timeZone: nil), paris)).state
         #expect(s.current?.name == "Current Location")
-        s = PlacesFeature.reduce(s, .currentResolved(name: "Toronto, ON, Canada", toronto)).state
+        s = PlacesFeature.reduce(s, .currentResolved(GeocodedPlace(name: "Toronto, ON, Canada", timeZone: nil), toronto)).state
         #expect(s.current?.name == "Toronto, ON, Canada")
     }
 
     @Test("a failed lookup keeps the existing name")
     func currentResolvedNil() {
         var s = PlacesFeature.reduce(.init(), .currentCoordinateChanged(toronto)).state
-        s = PlacesFeature.reduce(s, .currentResolved(name: nil, toronto)).state
+        s = PlacesFeature.reduce(s, .currentResolved(nil, toronto)).state
         #expect(s.current?.name == "Current Location")
     }
 
     @Test("the name survives a small move")
     func nameSurvivesMove() {
         var s = PlacesFeature.reduce(.init(), .currentCoordinateChanged(toronto)).state
-        s = PlacesFeature.reduce(s, .currentResolved(name: "Toronto, ON, Canada", toronto)).state
+        s = PlacesFeature.reduce(s, .currentResolved(GeocodedPlace(name: "Toronto, ON, Canada", timeZone: nil), toronto)).state
         s = PlacesFeature.reduce(s, .currentCoordinateChanged(nearToronto)).state
         #expect(s.current?.name == "Toronto, ON, Canada")
     }
@@ -128,8 +128,9 @@ struct PlacesFeatureTests {
 @Suite("PlacesFeature effects")
 struct PlacesFeatureEffectTests {
     private func env(load: @escaping @Sendable () async throws -> [Place] = { [] },
-                     geocode: @escaping @Sendable (Coordinate) async -> String? = { _ in nil }) -> PlacesEnvironment {
-        PlacesEnvironment(loadSavedPlaces: load, savePlace: { _ in }, deletePlaces: { _ in }, reverseGeocode: geocode)
+                     geocode: @escaping @Sendable (Coordinate) async -> GeocodedPlace? = { _ in nil }) -> PlacesEnvironment {
+        PlacesEnvironment(loadSavedPlaces: load, savePlace: { _ in }, deletePlaces: { _ in }, saveTimeZone: { _, _ in },
+                          reverseGeocode: geocode)
     }
 
     @Test("load failure becomes an empty list")
@@ -142,8 +143,8 @@ struct PlacesFeatureEffectTests {
 
     @Test("geocode result is tagged with its coordinate")
     func geocode() async {
-        let out = await PlacesFeature.perform(.reverseGeocode(toronto), env(geocode: { _ in "Toronto, ON, Canada" }))
-        guard case let .currentResolved(name, c)? = out.first else { Issue.record("expected resolved"); return }
-        #expect(name == "Toronto, ON, Canada" && c == toronto)
+        let out = await PlacesFeature.perform(.reverseGeocode(toronto), env(geocode: { _ in GeocodedPlace(name: "Toronto, ON, Canada", timeZone: nil) }))
+        guard case let .currentResolved(geocoded, c)? = out.first else { Issue.record("expected resolved"); return }
+        #expect(geocoded?.name == "Toronto, ON, Canada" && c == toronto)
     }
 }

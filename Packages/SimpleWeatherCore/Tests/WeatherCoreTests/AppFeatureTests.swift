@@ -39,7 +39,7 @@ struct AppFeatureWiringTests {
     @Test("resolving the name does not refetch the weather")
     func nameDoesNotRefetch() {
         let s = reduceAll(.init(), [.appLaunched(at: t0), .location(.fixReceived(toronto, at: t0))]).state
-        let r = AppFeature.reduce(s, .places(.currentResolved(name: "Toronto, ON, Canada", toronto)))
+        let r = AppFeature.reduce(s, .places(.currentResolved(GeocodedPlace(name: "Toronto, ON, Canada", timeZone: nil), toronto)))
         #expect(r.effects.isEmpty)
     }
 
@@ -47,7 +47,7 @@ struct AppFeatureWiringTests {
     func savedLoadsWeather() {
         let p = place("Ottawa", ottawa)
         let r = AppFeature.reduce(AppFeature.reduce(.init(), .appLaunched(at: t0)).state, .places(.savedLoaded([p])))
-        #expect(r.effects == [.weather(.fetch(ottawa))])
+        #expect(r.effects == [.places(.lookUpTimeZone(p.id, ottawa)), .weather(.fetch(ottawa))])
     }
 
     @Test("selecting another place fetches its weather")
@@ -186,7 +186,7 @@ extension AppEnvironment {
             location: LocationEnvironment(now: { t0 }, requestAuthorization: {}, requestFix: {}, loadCachedFix: { nil },
                                           saveFix: { _ in }, sleep: { _ in }),
             places: PlacesEnvironment(loadSavedPlaces: { [] }, savePlace: { _ in }, deletePlaces: { _ in },
-                                      reverseGeocode: { _ in nil }),
+                                      saveTimeZone: { _, _ in }, reverseGeocode: { _ in nil }),
             search: SearchEnvironment(search: { _ in [] })
         )
     }

@@ -41,6 +41,7 @@ extension PlaceCandidate {
             locality: address?.cityName ?? mapItem.name, country: address?.regionName
         ).display
         let coordinate = mapItem.location.coordinate
-        self.init(name: name, latitude: coordinate.latitude, longitude: coordinate.longitude)
+        self.init(name: name, latitude: coordinate.latitude, longitude: coordinate.longitude,
+                  timeZone: mapItem.timeZone)
     }
 }
