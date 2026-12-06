@@ -15,23 +15,23 @@ struct SimpleWeatherApp: App {
     @State private var isShowingSplash = true
     
     let container: ModelContainer
-    @State private var locationStorage: LocationStorage?
-    @State private var locationCache: LocationCache?
-    @State private var locationManager: LocationManager?
-    @State private var geocodingService: GeocodingService?
-    @State private var weatherStore = Store<AppFeature>(
-        initial: .init(),
-        environment: WeatherEnvironment(client: .weatherKit(), now: { Date() })
-    )
-    
+    @State private var weatherStore: Store<AppFeature>
+    @State private var geocodingService = GeocodingService()
+    private let locationEvents: AsyncStream<AppFeature.Action>
+
     init() {
+        let container: ModelContainer
         do {
             container = try ModelContainer(for: SavedLocation.self, CachedLocation.self)
         } catch {
             fatalError("Failed to configure SwiftData container: \(error)")
         }
+        self.container = container
+        let live = LiveDependencies(container: container)
+        _weatherStore = State(initialValue: Store<AppFeature>(initial: .init(), environment: live.environment))
+        locationEvents = live.locationEvents
     }
-    
+
     var body: some Scene {
         WindowGroup {
             Group {
@@ -46,35 +46,16 @@ struct SimpleWeatherApp: App {
                             }
                         }
                 } else {
-                    if let locationStorage = locationStorage,
-                       let locationManager = locationManager,
-                       let geocodingService = geocodingService {
-                        LocationTabView()
-                            .environment(locationStorage)
-                            .environment(locationManager)
-                            .environment(geocodingService)
-                            .environment(weatherStore)
-                    } else {
-                        ProgressView("Loading...")
-                    }
+                    LocationTabView()
+                        .environment(geocodingService)
                 }
             }
-            .onAppear {
-                setupServices()
+            .environment(weatherStore)
+            .task {
+                weatherStore.dispatch(.appLaunched(at: Date()))
+                await weatherStore.run(subscription: locationEvents)
             }
         }
         .modelContainer(container)
-    }
-    
-    private func setupServices() {
-        let context = container.mainContext
-        
-        self.locationStorage = LocationStorage(modelContext: context)
-        self.locationCache = LocationCache(modelContext: context)
-        self.geocodingService = GeocodingService()
-        
-        if let cache = locationCache {
-            self.locationManager = LocationManager(locationCache: cache)
-        }
     }
 }

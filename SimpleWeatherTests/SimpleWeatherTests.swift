@@ -8,179 +8,60 @@
 import Testing
 import CoreLocation
 import SwiftData
+import WeatherCore
 @testable import SimpleWeather
 
-// MARK: - LocationManager Tests
-@Suite("LocationManager Tests")
-struct LocationManagerTests {
-    
-    @Test("LocationManager initialization")
-    @MainActor
-    func locationManagerInitialization() throws {
-        let container = try ModelContainer(for: SavedLocation.self, CachedLocation.self, 
-                                         configurations: ModelConfiguration(isStoredInMemoryOnly: true))
-        let locationCache = LocationCache(modelContext: container.mainContext)
-        let locationManager = LocationManager(locationCache: locationCache)
-        
-        #expect(locationManager.location == nil || locationManager.didUseCachedLocation == true)
-        #expect(locationManager.isLoading == false)
-        #expect(locationManager.locationError == nil)
+// MARK: - PlaceRepository Tests
+@Suite("PlaceRepository Tests")
+struct PlaceRepositoryTests {
+    private func makeRepository() throws -> PlaceRepository {
+        let container = try ModelContainer(for: SavedLocation.self, CachedLocation.self,
+                                           configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        return PlaceRepository(modelContainer: container)
     }
-    
-    @Test("Authorization status description")
-    func authorizationStatusDescription() {
-        #expect(CLAuthorizationStatus.notDetermined.description == "notDetermined")
-        #expect(CLAuthorizationStatus.restricted.description == "restricted")
-        #expect(CLAuthorizationStatus.denied.description == "denied")
-        #expect(CLAuthorizationStatus.authorizedAlways.description == "authorizedAlways")
-        #expect(CLAuthorizationStatus.authorizedWhenInUse.description == "authorizedWhenInUse")
-    }
-}
 
-// MARK: - LocationCache Tests
-@Suite("LocationCache Tests")
-struct LocationCacheTests {
-    
-    @Test("Cached location data structure")
-    func cachedLocationDataStructure() {
-        let testLocation = CLLocation(latitude: 51.5074, longitude: -0.1278) // London
-        let cachedLocation = CachedLocation(location: testLocation)
-        
-        #expect(cachedLocation.latitude == testLocation.coordinate.latitude)
-        #expect(cachedLocation.longitude == testLocation.coordinate.longitude)
-        #expect(cachedLocation.location.coordinate.latitude == testLocation.coordinate.latitude)
-        #expect(cachedLocation.location.coordinate.longitude == testLocation.coordinate.longitude)
-        #expect(cachedLocation.isStale == false) // Should be fresh
+    private func place(_ name: String, _ lat: Double, _ lon: Double) -> Place {
+        Place(id: PlaceID(rawValue: UUID()), name: name, coordinate: Coordinate(latitude: lat, longitude: lon)!, kind: .saved)
     }
-    
-    @Test("Cached location isStale property")
-    func cachedLocationIsStale() {
-        let testLocation = CLLocation(latitude: 48.8566, longitude: 2.3522) // Paris
-        let cachedLocation = CachedLocation(location: testLocation)
-        
-        // Fresh cache should not be stale
-        #expect(cachedLocation.isStale == false)
-        
-        // Test stale detection logic - create a location with old timestamp manually
-        let oldTimestamp = Date().addingTimeInterval(-25 * 60 * 60) // 25 hours ago
-        let mockOldCachedLocation = MockCachedLocation(timestamp: oldTimestamp)
-        #expect(mockOldCachedLocation.isStale == true)
-    }
-    
-    @Test("LocationCache SwiftData operations")
-    @MainActor
-    func locationCacheSwiftDataOperations() throws {
-        let container = try ModelContainer(for: SavedLocation.self, CachedLocation.self, 
-                                         configurations: ModelConfiguration(isStoredInMemoryOnly: true))
-        let locationCache = LocationCache(modelContext: container.mainContext)
-        
-        let testLocation = CLLocation(latitude: 40.7128, longitude: -74.0060) // New York
-        
-        // Initially no cached location
-        #expect(locationCache.getCachedLocation() == nil)
-        
-        // Cache a location
-        locationCache.cacheLocation(testLocation)
-        
-        // Retrieve cached location
-        let cachedLocation = locationCache.getCachedLocation()
-        #expect(cachedLocation != nil)
-        #expect(cachedLocation?.coordinate.latitude == testLocation.coordinate.latitude)
-        #expect(cachedLocation?.coordinate.longitude == testLocation.coordinate.longitude)
-        
-        // Clear cache
-        locationCache.clearCache()
-        #expect(locationCache.getCachedLocation() == nil)
-    }
-}
 
-// MARK: - LocationStorage Tests
-@Suite("LocationStorage Tests")
-struct LocationStorageTests {
-    
-    @Test("LocationStorage basic operations")
-    @MainActor
-    func locationStorageBasicOperations() throws {
-        let container = try ModelContainer(for: SavedLocation.self, CachedLocation.self, 
-                                         configurations: ModelConfiguration(isStoredInMemoryOnly: true))
-        let locationStorage = LocationStorage(modelContext: container.mainContext)
-        
-        let coordinate = CLLocationCoordinate2D(latitude: 37.7749, longitude: -122.4194) // San Francisco
-        let location = SavedLocation(name: "San Francisco", coordinate: coordinate, isCurrentLocation: false)
-        
-        // Initially no saved locations
-        #expect(locationStorage.savedLocations.isEmpty)
-        
-        // Save a location
-        locationStorage.saveLocation(location)
-        #expect(locationStorage.savedLocations.count == 1)
-        #expect(locationStorage.savedLocations.first?.name == "San Francisco")
-        
-        // Remove the location (need to get the actual saved location since saveLocation creates a new one)
-        let savedLocation = locationStorage.savedLocations.first!
-        locationStorage.removeLocation(savedLocation)
-        #expect(locationStorage.savedLocations.isEmpty)
+    @Test("saved places round-trip as values, keeping their ids")
+    func roundTrip() async throws {
+        let repo = try makeRepository()
+        let sf = place("San Francisco", 37.7749, -122.4194)
+        try await repo.add(sf)
+        let loaded = try await repo.loadSaved()
+        #expect(loaded == [sf])
     }
-    
-    @Test("LocationStorage current location handling")
-    @MainActor
-    func locationStorageCurrentLocationHandling() throws {
-        let container = try ModelContainer(for: SavedLocation.self, CachedLocation.self, 
-                                         configurations: ModelConfiguration(isStoredInMemoryOnly: true))
-        let locationStorage = LocationStorage(modelContext: container.mainContext)
-        
-        let coordinate = CLLocationCoordinate2D(latitude: 51.5074, longitude: -0.1278) // London
-        let currentLocation = SavedLocation(name: "Current Location", coordinate: coordinate, isCurrentLocation: true)
-        let savedLocation = SavedLocation(name: "London", coordinate: coordinate, isCurrentLocation: false)
-        
-        // Initially no current location
-        #expect(locationStorage.currentLocation == nil)
-        
-        // Save a regular location (not current location)
-        locationStorage.saveLocation(savedLocation)
-        #expect(locationStorage.otherLocations.count == 1)
-        #expect(locationStorage.otherLocations.first?.name == "London")
-        
-        // Update current location (stored in memory only)
-        locationStorage.updateCurrentLocation(currentLocation)
-        #expect(locationStorage.currentLocation?.name == "Current Location")
-        #expect(locationStorage.currentLocation?.isCurrentLocation == true)
-        
-        // Current location should not be persisted, so otherLocations should still be 1
-        #expect(locationStorage.otherLocations.count == 1)
-        #expect(locationStorage.otherLocations.first?.name == "London")
-        
-        // Update to a new current location
-        let newCoordinate = CLLocationCoordinate2D(latitude: 48.8566, longitude: 2.3522) // Paris
-        let newCurrentLocation = SavedLocation(name: "Paris", coordinate: newCoordinate, isCurrentLocation: true)
-        locationStorage.updateCurrentLocation(newCurrentLocation)
-        
-        #expect(locationStorage.currentLocation?.name == "Paris")
-        // otherLocations should still only have the London location
-        #expect(locationStorage.otherLocations.count == 1)
-        #expect(locationStorage.otherLocations.first?.name == "London")
+
+    @Test("remove deletes by id")
+    func remove() async throws {
+        let repo = try makeRepository()
+        let a = place("A", 1, 1), b = place("B", 2, 2)
+        try await repo.add(a); try await repo.add(b)
+        try await repo.remove([a.id])
+        #expect(try await repo.loadSaved() == [b])
     }
-    
-    @Test("LocationStorage prevents saving current locations to database")
-    @MainActor
-    func locationStoragePreventsSavingCurrentLocations() throws {
-        let container = try ModelContainer(for: SavedLocation.self, CachedLocation.self, 
-                                         configurations: ModelConfiguration(isStoredInMemoryOnly: true))
-        let locationStorage = LocationStorage(modelContext: container.mainContext)
-        
-        let coordinate = CLLocationCoordinate2D(latitude: 37.7749, longitude: -122.4194) // San Francisco
-        let currentLocation = SavedLocation(name: "Current Location", coordinate: coordinate, isCurrentLocation: true)
-        
-        // Try to save a current location - it should be converted to a regular saved location
-        locationStorage.saveLocation(currentLocation)
-        
-        // The location should be saved but marked as isCurrentLocation: false
-        #expect(locationStorage.savedLocations.count == 1)
-        #expect(locationStorage.savedLocations.first?.name == "Current Location")
-        #expect(locationStorage.savedLocations.first?.isCurrentLocation == false)
-        
-        // Should still have no current location in memory
-        #expect(locationStorage.currentLocation == nil)
+
+    @Test("loading discards a detected location persisted by older versions")
+    func legacyCurrentIsDropped() async throws {
+        let container = try ModelContainer(for: SavedLocation.self, CachedLocation.self,
+                                           configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+        let context = ModelContext(container)
+        context.insert(SavedLocation(name: "Old current", coordinate: .init(latitude: 5, longitude: 5), isCurrentLocation: true))
+        try context.save()
+        let repo = PlaceRepository(modelContainer: container)
+        #expect(try await repo.loadSaved().isEmpty)
+    }
+
+    @Test("the cached fix keeps only the latest and its timestamp")
+    func cachedFix() async throws {
+        let repo = try makeRepository()
+        #expect(try await repo.loadFix() == nil)
+        let first = CachedFix(coordinate: Coordinate(latitude: 1, longitude: 1)!, cachedAt: Date(timeIntervalSince1970: 1_000))
+        let second = CachedFix(coordinate: Coordinate(latitude: 2, longitude: 2)!, cachedAt: Date(timeIntervalSince1970: 2_000))
+        try await repo.saveFix(first)
+        try await repo.saveFix(second)
+        #expect(try await repo.loadFix() == second)
     }
 }
 

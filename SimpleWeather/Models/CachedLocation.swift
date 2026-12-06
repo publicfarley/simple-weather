@@ -1,7 +1,6 @@
 import CoreLocation
 import Foundation
 import SwiftData
-import WeatherCore
 
 @Model
 final class CachedLocation {
@@ -17,9 +16,5 @@ final class CachedLocation {
         self.latitude = location.coordinate.latitude
         self.longitude = location.coordinate.longitude
         self.timestamp = Date()
-    }
-    
-    var isStale: Bool {
-        Staleness.isStale(cachedAt: timestamp, now: Date(), maxAge: Staleness.locationMaxAge)
     }
 }

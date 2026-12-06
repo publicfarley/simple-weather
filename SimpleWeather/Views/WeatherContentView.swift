@@ -1,36 +1,15 @@
 import SwiftUI
-import CoreLocation
-import SwiftData
 import WeatherCore
-import WeatherLive
 
 struct WeatherContentView: View {
-    let location: SavedLocation
-    var locationManager: LocationManager
     @Binding var showingAbout: Bool
 
     @Environment(Store<AppFeature>.self) private var store
-    @Environment(\.scenePhase) private var scenePhase
     @State private var animateCurrentWeather = false
     @State private var animateHourlyWeather = false
 
-    private var locationStatus: LocationStatus {
-        guard location.isCurrentLocation else {
-            return Coordinate(latitude: location.latitude, longitude: location.longitude).map(LocationStatus.ready) ?? .none
-        }
-        if locationManager.isLoading && !locationManager.didUseCachedLocation { return .locating }
-        if let error = locationManager.locationError { return .unavailable(error.localizedDescription) }
-        let coordinate = locationManager.location?.coreCoordinate
-            ?? Coordinate(latitude: location.latitude, longitude: location.longitude)
-        return coordinate.map(LocationStatus.ready) ?? .none
-    }
-
     private var screen: ScreenState {
-        ScreenState.render(location: locationStatus, weather: store.state.weather, now: Date(), calendar: .current)
-    }
-
-    private var requestedCoordinate: Coordinate? {
-        if case let .ready(coordinate) = locationStatus { coordinate } else { nil }
+        ScreenState.render(app: store.state, now: Date(), calendar: .current)
     }
 
     private var shownFetchDate: Date? {
@@ -50,16 +29,14 @@ struct WeatherContentView: View {
                     }
             } else {
                 switch screen {
-                case .empty, .loading: loadingWeatherView
+                case .empty: EmptyStateView()
+                case .loading: loadingWeatherView
                 case .locating: loadingLocationView
                 case let .locationUnavailable(message): locationUnavailableView(message: message)
                 case .noData: noWeatherDataView
                 case let .showing(data, _): weatherDisplayView(data)
                 }
             }
-        }
-        .task(id: requestedCoordinate) {
-            await request(force: false)
         }
         .onChange(of: shownFetchDate, initial: true) { _, date in
             // Replay the entrance animation whenever new data arrives
@@ -72,12 +49,7 @@ struct WeatherContentView: View {
             }
         }
         .refreshable {
-            await refreshWeather()
-        }
-        .onChange(of: scenePhase) { oldPhase, newPhase in
-            if newPhase == .active && oldPhase != .active {
-                Task { await request(force: false) }
-            }
+            await store.send(.refreshRequested(at: Date()))
         }
         .toolbar {
             if !showingAbout {
@@ -90,16 +62,6 @@ struct WeatherContentView: View {
                 }
             }
         }
-    }
-
-    private func request(force: Bool) async {
-        guard let coordinate = requestedCoordinate else { return }
-        await store.send(.weather(.requested(coordinate, at: Date(), force: force)))
-    }
-
-    private func refreshWeather() async {
-        if location.isCurrentLocation { locationManager.requestLocation() }
-        await request(force: true)
     }
 
     // MARK: - Subviews
@@ -140,7 +102,7 @@ struct WeatherContentView: View {
             
             Button("Retry") {
                 Task {
-                    await refreshWeather()
+                    await store.send(.refreshRequested(at: Date()))
                 }
             }
             .buttonStyle(.borderedProminent)
@@ -177,9 +139,7 @@ struct WeatherContentView: View {
             VStack(alignment: .leading, spacing: 20) {
                 CurrentWeatherView(
                     currentWeather: current,
-                    location: location.isCurrentLocation ? 
-                        (locationManager.location ?? CLLocation(latitude: location.coordinate.latitude, longitude: location.coordinate.longitude)) :
-                        CLLocation(latitude: location.coordinate.latitude, longitude: location.coordinate.longitude)
+                    locationName: store.state.places.selected?.name ?? ""
                 )
                 .opacity(animateCurrentWeather ? 1.0 : 0.0)
                 .offset(y: animateCurrentWeather ? 0 : 30)
@@ -208,7 +168,7 @@ struct WeatherContentView: View {
                     Spacer()
                     Button("Refresh Weather") {
                         Task {
-                            await refreshWeather()
+                            await store.send(.refreshRequested(at: Date()))
                         }
                     }
                     .buttonStyle(.bordered)
@@ -221,20 +181,7 @@ struct WeatherContentView: View {
 }
 
 #Preview {
-    let sampleLocation = SavedLocation(
-        name: "New York, NY, United States",
-        coordinate: CLLocationCoordinate2D(latitude: 40.7128, longitude: -74.0060)
-    )
-    
-    let container = try! ModelContainer(for: SavedLocation.self, CachedLocation.self)
-    let locationCache = LocationCache(modelContext: container.mainContext)
-    let locationManager = LocationManager(locationCache: locationCache)
-    let store = Store<AppFeature>(initial: .init(), environment: .init(client: .weatherKit(), now: { Date() }))
-
-    WeatherContentView(
-        location: sampleLocation,
-        locationManager: locationManager,
-        showingAbout: .constant(false)
-    )
-    .environment(store)
+    @Previewable @State var showingAbout = false
+    WeatherContentView(showingAbout: $showingAbout)
+        .environment(Store<AppFeature>(initial: .init(), environment: .preview))
 }

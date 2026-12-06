@@ -36,33 +36,6 @@ class GeocodingService {
         }
     }
     
-    func reverseGeocode(coordinate: CLLocationCoordinate2D) async throws -> String {
-        return try await withTimeout(timeoutInterval) {
-            try await withCheckedThrowingContinuation { continuation in
-                let location = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
-                
-                self.geocoder.reverseGeocodeLocation(location) { placemarks, error in
-                    if let error = error {
-                        continuation.resume(throwing: error)
-                        return
-                    }
-                    
-                    guard let placemark = placemarks?.first else {
-                        continuation.resume(returning: "Unknown Location")
-                        return
-                    }
-                    
-                    let name = self.formatLocationName(from: placemark)
-                    continuation.resume(returning: name)
-                }
-            }
-        }
-    }
-    
-    func cancelAllRequests() {
-        geocoder.cancelGeocode()
-    }
-    
     private func formatLocationName(from placemark: CLPlacemark) -> String {
         PlaceName(
             locality: placemark.locality,

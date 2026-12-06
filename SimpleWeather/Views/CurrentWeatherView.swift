@@ -1,79 +1,16 @@
 import SwiftUI
 import Combine
-import CoreLocation
 import WeatherCore
 
 struct CurrentWeatherView: View {
     let currentWeather: CurrentWeather
-    let location: CLLocation
-    
-    init(currentWeather: CurrentWeather, location: CLLocation) {
-        self.currentWeather = currentWeather
-        self.location = location
-    }
-    
-    @State private var locationName: String = "Current Location"
-    
-    // Geocoder to convert coordinates to location name
-    private let geocoder = CLGeocoder()
-    
+    /// Resolved by `PlacesFeature`; this view never geocodes.
+    let locationName: String
+
     private func formatPrecipitation(_ precipitation: Measurement<UnitSpeed>) -> String {
         WeatherFormatting.precipitation(precipitation)
     }
-    
-    // Function to convert coordinates to location name
-    private func reverseGeocode(location: CLLocation) {
-        geocoder.reverseGeocodeLocation(location) { placemarks, error in
-            DispatchQueue.main.async {
-                if let error = error {
-                    print("Reverse geocoding error: \(error.localizedDescription)")
-                    // Fallback to coordinates when geocoding fails
-                    let lat = location.coordinate.latitude
-                    let lon = location.coordinate.longitude
-                    self.locationName = String(format: "%.4f, %.4f", lat, lon)
-                    return
-                }
-                
-                if let placemark = placemarks?.first {
-                    // Format the location name based on available information
-                    if let locality = placemark.locality {
-                        // City name available
-                        self.locationName = locality
-                        
-                        // Add state/province for US/Canada locations
-                        if let administrativeArea = placemark.administrativeArea, 
-                           (placemark.country == "United States" || placemark.country == "Canada") {
-                            self.locationName += ", \(administrativeArea)"
-                        }
-                        
-                        // Add country for all locations
-                        if let country = placemark.country {
-                            self.locationName += ", \(country)"
-                        }
-                    } else if let name = placemark.name {
-                        // Use the name if locality isn't available
-                        self.locationName = name
-                        
-                        // Add country if available
-                        if let country = placemark.country {
-                            self.locationName += ", \(country)"
-                        }
-                    } else {
-                        // Fallback to coordinates if no readable name is available
-                        let lat = location.coordinate.latitude
-                        let lon = location.coordinate.longitude
-                        self.locationName = String(format: "%.4f, %.4f", lat, lon)
-                    }
-                } else {
-                    // Fallback to coordinates when no placemarks are found
-                    let lat = location.coordinate.latitude
-                    let lon = location.coordinate.longitude
-                    self.locationName = String(format: "%.4f, %.4f", lat, lon)
-                }
-            }
-        }
-    }
-    
+
     // Maps the core's tint category to a Color
     private func iconColor(for symbolName: String) -> Color {
         switch WeatherSymbols.tint(for: symbolName) {
@@ -96,10 +33,6 @@ struct CurrentWeatherView: View {
                 Text(locationName)
                     .font(.subheadline)
                     .foregroundColor(.secondary)
-            }
-            .onAppear {
-                // Get location name when the view appears
-                reverseGeocode(location: location)
             }
 
             HStack(alignment: .center, spacing: 8) {
@@ -202,7 +135,7 @@ private extension CurrentWeather {
 }
 
 #Preview("Sunny Weather") {
-    CurrentWeatherView(currentWeather: .previewData, location: CLLocation(latitude: 37.7749, longitude: -122.4194))
+    CurrentWeatherView(currentWeather: .previewData, locationName: "San Francisco, CA, United States")
         .padding()
 }
 
@@ -224,7 +157,7 @@ private extension CurrentWeather {
         pressure: Measurement(value: 1005, unit: UnitPressure.hectopascals)
     )
     
-    CurrentWeatherView(currentWeather: rainyWeather, location: CLLocation(latitude: 40.7128, longitude: -74.0060))
+    CurrentWeatherView(currentWeather: rainyWeather, locationName: "New York, NY, United States")
         .padding()
 }
 

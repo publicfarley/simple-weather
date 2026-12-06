@@ -1,9 +1,10 @@
 import SwiftUI
+import WeatherCore
 
 struct LocationSearchView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(GeocodingService.self) private var geocodingService
-    @Environment(LocationStorage.self) private var locationStorage
+    @Environment(Store<AppFeature>.self) private var store
     
     @State private var searchText = ""
     @State private var searchResults: [SavedLocation] = []
@@ -73,7 +74,10 @@ struct LocationSearchView: View {
     }
     
     private func addLocation(_ location: SavedLocation) {
-        locationStorage.saveLocation(location)
+        if let coordinate = Coordinate(latitude: location.latitude, longitude: location.longitude) {
+            let candidate = PlaceCandidate(name: location.name, coordinate: coordinate)
+            store.dispatch(.places(.add(candidate, id: PlaceID(rawValue: UUID()))))
+        }
         dismiss()
     }
 }
@@ -120,8 +124,4 @@ struct LocationSearchResultRow: View {
         }
         .padding(.vertical, 4)
     }
-}
-
-#Preview {
-    LocationSearchView()
 }

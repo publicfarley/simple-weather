@@ -39,6 +39,22 @@ public enum ScreenState: Equatable, Sendable {
     /// `isRefreshing`: showing the last forecast while a newer one loads.
     case showing(ForecastViewData, isRefreshing: Bool)
 
+    /// Renders the whole app state: the selected place decides, and location trouble only shows
+    /// when there is nothing else to show.
+    public static func render(app: AppFeature.State, now: Date, calendar: Calendar) -> ScreenState {
+        let status: LocationStatus
+        if let place = app.places.selected {
+            status = .ready(place.coordinate)
+        } else if let failure = app.location.failure {
+            status = .unavailable(failure.message)
+        } else if app.location.isLocating {
+            status = .locating
+        } else {
+            status = .none
+        }
+        return render(location: status, weather: app.weather, now: now, calendar: calendar)
+    }
+
     public static func render(location: LocationStatus, weather: WeatherFeature.State, now: Date, calendar: Calendar) -> ScreenState {
         switch location {
         case .none: return .empty
