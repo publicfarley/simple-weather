@@ -34,12 +34,13 @@ extension WeatherFetchError {
 }
 
 extension PlaceCandidate {
-    /// Copies the placemark's name parts into a `PlaceName`, then parses at the boundary.
+    /// Copies the map item's address parts into a `PlaceName`, then parses at the boundary.
     init?(mapItem: MKMapItem) {
-        let p = mapItem.placemark
+        let address = mapItem.addressRepresentations
         let name = PlaceName(
-            locality: p.locality ?? mapItem.name, region: p.administrativeArea, country: p.country
+            locality: address?.cityName ?? mapItem.name, country: address?.regionName
         ).display
-        self.init(name: name, latitude: p.coordinate.latitude, longitude: p.coordinate.longitude)
+        let coordinate = mapItem.location.coordinate
+        self.init(name: name, latitude: coordinate.latitude, longitude: coordinate.longitude)
     }
 }

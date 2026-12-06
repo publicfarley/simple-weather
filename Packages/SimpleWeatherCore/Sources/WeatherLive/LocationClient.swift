@@ -1,5 +1,6 @@
 import CoreLocation
 import Foundation
+import MapKit
 import WeatherCore
 
 /// The only delegate class. It turns CoreLocation callbacks into `LocationFeature` actions on a
@@ -56,8 +57,10 @@ public final class LocationClient: NSObject, CLLocationManagerDelegate {
 /// Reverse geocoding for the detected place. Returns nil when no name can be found.
 public func reverseGeocodeName(_ coordinate: Coordinate) async -> String? {
     let location = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
-    guard let placemark = try? await CLGeocoder().reverseGeocodeLocation(location).first else { return nil }
-    let name = PlaceName(locality: placemark.locality, region: placemark.administrativeArea, country: placemark.country)
-    guard name.locality != nil || name.region != nil || name.country != nil else { return nil }
+    guard let request = MKReverseGeocodingRequest(location: location),
+          let address = try? await request.mapItems.first?.addressRepresentations
+    else { return nil }
+    let name = PlaceName(locality: address.cityName, country: address.regionName)
+    guard name.locality != nil || name.country != nil else { return nil }
     return name.display
 }
