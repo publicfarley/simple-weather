@@ -25,13 +25,22 @@ public struct Place: Identifiable, Hashable, Sendable {
     public var shortName: String { PlaceName.short(fromDisplay: name) }
 }
 
-/// A search result the user may add. Phase 5 adds boundary validation of raw results.
+/// A search result the user may add.
 public struct PlaceCandidate: Equatable, Sendable {
     public let name: String
     public let coordinate: Coordinate
     public init(name: String, coordinate: Coordinate) {
         self.name = name
         self.coordinate = coordinate
+    }
+
+    /// Boundary parse of a raw search result: the name is trimmed and must not be blank,
+    /// and the coordinate must be valid.
+    public init?(name: String, latitude: Double, longitude: Double) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let coordinate = Coordinate(latitude: latitude, longitude: longitude)
+        else { return nil }
+        self.init(name: trimmed, coordinate: coordinate)
     }
 }
 

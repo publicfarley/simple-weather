@@ -16,7 +16,6 @@ struct SimpleWeatherApp: App {
     
     let container: ModelContainer
     @State private var weatherStore: Store<AppFeature>
-    @State private var geocodingService = GeocodingService()
     private let locationEvents: AsyncStream<AppFeature.Action>
 
     init() {
@@ -47,7 +46,6 @@ struct SimpleWeatherApp: App {
                         }
                 } else {
                     LocationTabView()
-                        .environment(geocodingService)
                 }
             }
             .environment(weatherStore)

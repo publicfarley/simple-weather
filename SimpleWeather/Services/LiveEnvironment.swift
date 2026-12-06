@@ -30,7 +30,8 @@ struct LiveDependencies {
                 savePlace: { try await repository.add($0) },
                 deletePlaces: { try await repository.remove($0) },
                 reverseGeocode: { await reverseGeocodeName($0) }
-            )
+            ),
+            search: SearchEnvironment(search: SearchEnvironment.mapKit())
         )
         let events = location.events
         locationEvents = AsyncStream { continuation in
@@ -55,7 +56,8 @@ extension AppEnvironment {
             ),
             places: PlacesEnvironment(
                 loadSavedPlaces: { [] }, savePlace: { _ in }, deletePlaces: { _ in }, reverseGeocode: { _ in nil }
-            )
+            ),
+            search: SearchEnvironment(search: { _ in [] })
         )
     }
 }

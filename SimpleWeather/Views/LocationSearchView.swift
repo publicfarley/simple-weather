@@ -1,126 +1,88 @@
 import SwiftUI
 import WeatherCore
 
+/// Thin view over `SearchFeature`: it renders `store.state.search` and dispatches actions.
 struct LocationSearchView: View {
     @Environment(\.dismiss) private var dismiss
-    @Environment(GeocodingService.self) private var geocodingService
     @Environment(Store<AppFeature>.self) private var store
-    
-    @State private var searchText = ""
-    @State private var searchResults: [SavedLocation] = []
-    @State private var isSearching = false
-    @State private var errorMessage: String?
-    
+
+    private var search: SearchFeature.State { store.state.search }
+
+    private var query: Binding<String> {
+        Binding(get: { search.query }, set: { store.dispatch(.search(.queryChanged($0))) })
+    }
+
+    private var canSearch: Bool {
+        !search.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     var body: some View {
         NavigationView {
             VStack {
-                SearchBar(text: $searchText, onSearchButtonClicked: performSearch)
-                
-                if isSearching {
-                    ProgressView("Searching...")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if searchResults.isEmpty && !searchText.isEmpty {
-                    Text("No locations found")
-                        .foregroundColor(.secondary)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    List(searchResults) { location in
-                        LocationSearchResultRow(location: location) {
-                            addLocation(location)
-                        }
-                    }
+                HStack {
+                    TextField("Search for a city", text: query)
+                        .textFieldStyle(RoundedBorderTextFieldStyle())
+                        .submitLabel(.search)
+                        .onSubmit { store.dispatch(.search(.submitted)) }
+                    Button("Search") { store.dispatch(.search(.submitted)) }
+                        .disabled(!canSearch)
                 }
-                
-                if let errorMessage = errorMessage {
-                    Text(errorMessage)
-                        .foregroundColor(.red)
-                        .padding()
-                }
+                .padding()
+
+                content
             }
             .navigationTitle("Add Location")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button("Cancel") {
-                        dismiss()
-                    }
+                    Button("Cancel") { dismiss() }
                 }
             }
         }
+        .onDisappear { store.dispatch(.search(.reset)) }
     }
-    
-    private func performSearch() {
-        guard !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return
-        }
-        
-        isSearching = true
-        errorMessage = nil
-        
-        Task {
-            do {
-                let results = try await geocodingService.searchLocations(for: searchText)
-                await MainActor.run {
-                    searchResults = results
-                    isSearching = false
-                }
-            } catch {
-                await MainActor.run {
-                    errorMessage = "Failed to search locations: \(error.localizedDescription)"
-                    isSearching = false
-                }
+
+    @ViewBuilder
+    private var content: some View {
+        switch search.status {
+        case .searching:
+            ProgressView("Searching...").frame(maxWidth: .infinity, maxHeight: .infinity)
+        case let .failed(message):
+            Text(message)
+                .foregroundColor(.red)
+                .padding()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .finished where search.results.isEmpty:
+            Text("No locations found")
+                .foregroundColor(.secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .idle, .finished:
+            List(search.results, id: \.coordinate) { candidate in
+                LocationSearchResultRow(candidate: candidate) { add(candidate) }
             }
         }
     }
-    
-    private func addLocation(_ location: SavedLocation) {
-        if let coordinate = Coordinate(latitude: location.latitude, longitude: location.longitude) {
-            let candidate = PlaceCandidate(name: location.name, coordinate: coordinate)
-            store.dispatch(.places(.add(candidate, id: PlaceID(rawValue: UUID()))))
-        }
+
+    private func add(_ candidate: PlaceCandidate) {
+        store.dispatch(.places(.add(candidate, id: PlaceID(rawValue: UUID()))))
         dismiss()
     }
 }
 
-struct SearchBar: View {
-    @Binding var text: String
-    var onSearchButtonClicked: () -> Void
-    
-    var body: some View {
-        HStack {
-            TextField("Search for a city", text: $text)
-                .textFieldStyle(RoundedBorderTextFieldStyle())
-                .onSubmit {
-                    onSearchButtonClicked()
-                }
-            
-            Button("Search", action: onSearchButtonClicked)
-                .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }
-        .padding()
-    }
-}
-
 struct LocationSearchResultRow: View {
-    let location: SavedLocation
+    let candidate: PlaceCandidate
     let onAdd: () -> Void
-    
+
     var body: some View {
         HStack {
             VStack(alignment: .leading) {
-                Text(location.name)
-                    .font(.headline)
-                Text("\(location.latitude, specifier: "%.4f"), \(location.longitude, specifier: "%.4f")")
+                Text(candidate.name).font(.headline)
+                Text("\(candidate.coordinate.latitude, specifier: "%.4f"), \(candidate.coordinate.longitude, specifier: "%.4f")")
                     .font(.caption)
                     .foregroundColor(.secondary)
             }
-            
             Spacer()
-            
-            Button("Add") {
-                onAdd()
-            }
-            .buttonStyle(.bordered)
+            Button("Add", action: onAdd).buttonStyle(.bordered)
         }
         .padding(.vertical, 4)
     }

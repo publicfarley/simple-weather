@@ -137,3 +137,20 @@ struct RenderAppTests {
         #expect(render(s) == .loading)
     }
 }
+
+@Suite("AppFeature search")
+struct AppFeatureSearchTests {
+    @Test("search actions are routed and its effect is wrapped")
+    func routed() {
+        let r = reduceAll(.init(), [.search(.queryChanged("Ottawa")), .search(.submitted)])
+        #expect(r.effects == [.search(.search("Ottawa"))])
+    }
+
+    @Test("adding a place from the results resets the search")
+    func addResets() {
+        let c = PlaceCandidate(name: "Ottawa, ON, Canada", coordinate: ottawa)
+        let r = reduceAll(.init(), [.search(.queryChanged("Ottawa")), .places(.add(c, id: PlaceID(rawValue: UUID())))])
+        #expect(r.state.search == .init())
+        #expect(r.state.places.saved.count == 1)
+    }
+}

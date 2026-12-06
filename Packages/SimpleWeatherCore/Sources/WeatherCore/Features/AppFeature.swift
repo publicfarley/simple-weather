@@ -5,8 +5,11 @@ public struct AppEnvironment: Sendable {
     public var weather: WeatherEnvironment
     public var location: LocationEnvironment
     public var places: PlacesEnvironment
+    public var search: SearchEnvironment
 
-    public init(weather: WeatherEnvironment, location: LocationEnvironment, places: PlacesEnvironment) {
+    public init(weather: WeatherEnvironment, location: LocationEnvironment, places: PlacesEnvironment,
+                search: SearchEnvironment) {
+        self.search = search
         self.weather = weather
         self.location = location
         self.places = places
@@ -20,6 +23,7 @@ public enum AppFeature: Feature {
         public var weather = WeatherFeature.State()
         public var location = LocationFeature.State()
         public var places = PlacesFeature.State()
+        public var search = SearchFeature.State()
         /// The time of the latest action that carried one; used for wired weather requests.
         public var clock = Date.distantPast
         public init() {}
@@ -29,6 +33,7 @@ public enum AppFeature: Feature {
         case weather(WeatherFeature.Action)
         case location(LocationFeature.Action)
         case places(PlacesFeature.Action)
+        case search(SearchFeature.Action)
         case appLaunched(at: Date)
         case scenePhaseBecameActive(at: Date)
         case selected(PlaceID, at: Date)
@@ -40,6 +45,7 @@ public enum AppFeature: Feature {
         case weather(WeatherFeature.Effect)
         case location(LocationFeature.Effect)
         case places(PlacesFeature.Effect)
+        case search(SearchFeature.Effect)
     }
 
     public typealias Environment = AppEnvironment
@@ -59,12 +65,19 @@ public enum AppFeature: Feature {
             let r = PlacesFeature.reduce(s.places, a); s.places = r.state; effects += r.effects.map(Effect.places)
         }
 
+        func search(_ a: SearchFeature.Action) {
+            let r = SearchFeature.reduce(s.search, a); s.search = r.state; effects += r.effects.map(Effect.search)
+        }
+
         switch action {
         case let .weather(a): weather(a)
         case let .location(a):
             if case let .fixReceived(_, at) = a { s.clock = at }
             location(a)
-        case let .places(a): places(a)
+        case let .places(a):
+            places(a)
+            if case .add = a { search(.reset) }
+        case let .search(a): search(a)
         case let .appLaunched(at):
             s.clock = at
             location(.launched)
@@ -102,6 +115,7 @@ public enum AppFeature: Feature {
         case let .weather(e): await WeatherFeature.perform(e, env.weather).map(Action.weather)
         case let .location(e): await LocationFeature.perform(e, env.location).map(Action.location)
         case let .places(e): await PlacesFeature.perform(e, env.places).map(Action.places)
+        case let .search(e): await SearchFeature.perform(e, env.search).map(Action.search)
         }
     }
 }
