@@ -1,6 +1,7 @@
 import Foundation
 import WeatherKit
 import CoreLocation
+import WeatherCore
 
 @MainActor
 class WeatherService: ObservableObject {
@@ -39,8 +40,7 @@ class WeatherService: ObservableObject {
         guard let cachedData = locationWeatherCache[key] else { return nil }
         
         // Check if cache is still valid (within 30 minutes)
-        let cacheValidityDuration: TimeInterval = 30 * 60 // 30 minutes
-        if Date().timeIntervalSince(cachedData.lastUpdated) > cacheValidityDuration {
+        if Staleness.needsRefresh(fetchedAt: cachedData.lastUpdated, now: Date()) {
             locationWeatherCache.removeValue(forKey: key)
             return nil
         }
@@ -142,7 +142,7 @@ class WeatherService: ObservableObject {
         let calendar = Calendar.current
         let today = calendar.startOfDay(for: Date())
         let todayForecast = dailyForecast.forecast.first { dayWeather in
-            calendar.isDate(dayWeather.date, inSameDayAs: today)
+            ForecastWindows.isToday(dayWeather.date, now: today, calendar: calendar)
         }
         
         // Get hourly forecast to calculate precipitation chance for rest of today
@@ -153,7 +153,7 @@ class WeatherService: ObservableObject {
             date: weatherKitCurrentWeather.date,
             temperature: weatherKitCurrentWeather.temperature,
             conditionDescription: weatherKitCurrentWeather.condition.description,
-            conditionSymbolName: filledSymbolName(for: weatherKitCurrentWeather.symbolName),
+            conditionSymbolName: WeatherSymbols.filledSymbol(for: weatherKitCurrentWeather.symbolName),
             feelsLikeTemperature: weatherKitCurrentWeather.apparentTemperature,
             windSpeed: weatherKitCurrentWeather.wind.speed,
             windDirection: weatherKitCurrentWeather.wind.direction,
@@ -178,19 +178,14 @@ class WeatherService: ObservableObject {
         let hourlyForecast = try await weatherService.weather(for: location, including: .hourly)
         let precipitationChanceToday = calculatePrecipitationChanceForRestOfToday(hourlyForecast: hourlyForecast.forecast)
         
-        // Get the start of the current day
         let calendar = Calendar.current
-        let today = calendar.startOfDay(for: Date())
         
         // Include today's forecast and take 7 days total
-        let sevenDayForecasts = weatherKitDailyForecast.forecast
-            .filter { dayWeather in
-                // Include days starting from today
-                return dayWeather.date >= today
-            }
-            .prefix(7) // Take 7 days total
+        let now = Date()
+        let sevenDayForecasts = ForecastWindows.daily(weatherKitDailyForecast.forecast.map(WeatherKitDay.init), now: now, calendar: calendar)
+            .map(\.day)
             .map { dayWeather in
-                let isToday = calendar.isDate(dayWeather.date, inSameDayAs: Date())
+                let isToday = ForecastWindows.isToday(dayWeather.date, now: now, calendar: calendar)
                 return DailyForecast(
                     date: dayWeather.date,
                     highTemperature: dayWeather.highTemperature,
@@ -214,15 +209,9 @@ class WeatherService: ObservableObject {
         // Get the current time and end of today
         let calendar = Calendar.current
         let now = Date()
-        let endOfToday = calendar.dateInterval(of: .day, for: now)?.end ?? now.addingTimeInterval(86400)
         
-        // Include hours from now until end of today (next 12-24 hours depending on current time)
-        let todayHourlyForecasts = weatherKitHourlyForecast.forecast
-            .filter { hourWeather in
-                // Include hours from now until end of today
-                return hourWeather.date >= now && hourWeather.date <= endOfToday
-            }
-            .prefix(12) // Limit to next 12 hours for better display
+        let todayHourlyForecasts = ForecastWindows.hourly(weatherKitHourlyForecast.forecast.map(WeatherKitHour.init), now: now, calendar: calendar)
+            .map(\.hour)
             .map { hourWeather in
                 HourlyForecast(
                     date: hourWeather.date,
@@ -239,29 +228,16 @@ class WeatherService: ObservableObject {
     
     // Helper method to calculate precipitation chance for the rest of today
     private func calculatePrecipitationChanceForRestOfToday(hourlyForecast: [WeatherKit.HourWeather]) -> Double? {
-        let calendar = Calendar.current
-        let now = Date()
-        let endOfToday = calendar.dateInterval(of: .day, for: now)?.end ?? now.addingTimeInterval(86400)
-        
-        // Get hourly forecasts from now until end of today
-        let remainingHours = hourlyForecast.filter { hourWeather in
-            hourWeather.date >= now && hourWeather.date <= endOfToday
-        }
-        
-        // If no remaining hours in the day, return nil
-        guard !remainingHours.isEmpty else { return nil }
-        
-        // Calculate the maximum precipitation chance from all remaining hours
-        let maxPrecipitationChance = remainingHours.map { $0.precipitationChance }.max() ?? 0.0
-        
-        return maxPrecipitationChance
+        ForecastWindows.maxPrecipitationRestOfToday(
+            hourlyForecast.map(WeatherKitHour.init), now: Date(), calendar: Calendar.current
+        )
     }
 }
 
 // MARK: - Data Models
 
-struct CurrentWeather: Identifiable, Hashable {
-    let id = UUID()
+struct CurrentWeather: Identifiable, Hashable, Dated {
+    var id: Date { date }
     let date: Date
     let temperature: Measurement<UnitTemperature>
     let conditionDescription: String
@@ -278,8 +254,8 @@ struct CurrentWeather: Identifiable, Hashable {
     let pressure: Measurement<UnitPressure> 
 }
 
-struct DailyForecast: Identifiable, Hashable {
-    let id = UUID()
+struct DailyForecast: Identifiable, Hashable, Dated {
+    var id: Date { date }
     let date: Date
     let highTemperature: Measurement<UnitTemperature>
     let lowTemperature: Measurement<UnitTemperature>
@@ -289,8 +265,8 @@ struct DailyForecast: Identifiable, Hashable {
     let precipitationChanceToday: Double? // For today's row, calculated from remaining hours
 }
 
-struct HourlyForecast: Identifiable, Hashable {
-    let id = UUID()
+struct HourlyForecast: Identifiable, Hashable, Dated, HasPrecipitationChance {
+    var id: Date { date }
     let date: Date
     let temperature: Measurement<UnitTemperature>
     let conditionSymbolName: String
@@ -298,49 +274,15 @@ struct HourlyForecast: Identifiable, Hashable {
     let precipitationChance: Double
 }
 
-// MARK: - Symbol Name Utilities
+// MARK: - WeatherKit adapters for the core's windowing rules
 
-private func filledSymbolName(for symbolName: String) -> String {
-    // Map common WeatherKit symbol names to their filled variants
-    switch symbolName {
-    case "sun.max":
-        return "sun.max.fill"
-    case "sun.min":
-        return "sun.min.fill"
-    case "cloud":
-        return "cloud.fill"
-    case "cloud.sun":
-        return "cloud.sun.fill"
-    case "cloud.moon":
-        return "cloud.moon.fill"
-    case "cloud.rain":
-        return "cloud.rain.fill"
-    case "cloud.drizzle":
-        return "cloud.drizzle.fill"
-    case "cloud.heavyrain":
-        return "cloud.heavyrain.fill"
-    case "cloud.snow":
-        return "cloud.snow.fill"
-    case "cloud.sleet":
-        return "cloud.sleet.fill"
-    case "cloud.hail":
-        return "cloud.hail.fill"
-    case "cloud.bolt":
-        return "cloud.bolt.fill"
-    case "cloud.bolt.rain":
-        return "cloud.bolt.rain.fill"
-    case "smoke":
-        return "smoke.fill"
-    case "wind":
-        return "wind"
-    case "tornado":
-        return "tornado"
-    case "moon":
-        return "moon.fill"
-    case "moon.stars":
-        return "moon.stars.fill"
-    default:
-        // If already has .fill suffix or is unknown, return as-is
-        return symbolName
-    }
+private struct WeatherKitDay: Dated {
+    let day: WeatherKit.DayWeather
+    var date: Date { day.date }
+}
+
+private struct WeatherKitHour: Dated, HasPrecipitationChance {
+    let hour: WeatherKit.HourWeather
+    var date: Date { hour.date }
+    var precipitationChance: Double { hour.precipitationChance }
 }

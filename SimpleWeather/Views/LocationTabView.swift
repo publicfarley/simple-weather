@@ -1,5 +1,6 @@
 import SwiftUI
 import CoreLocation
+import WeatherCore
 
 struct LocationTabView: View {
     @Environment(LocationManager.self) private var locationManager
@@ -29,7 +30,7 @@ struct LocationTabView: View {
                     EmptyStateView()
                 }
             }
-            .navigationTitle(selectedLocation?.name.components(separatedBy: ",").first ?? selectedLocation?.name ?? "SimpleWeather")
+            .navigationTitle(selectedLocation.map { PlaceName.short(fromDisplay: $0.name) } ?? "SimpleWeather")
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 if !showingAbout {

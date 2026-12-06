@@ -1,6 +1,7 @@
 import SwiftUI
 import Combine
 import CoreLocation
+import WeatherCore
 
 struct CurrentWeatherView: View {
     let currentWeather: CurrentWeather
@@ -16,22 +17,8 @@ struct CurrentWeatherView: View {
     // Geocoder to convert coordinates to location name
     private let geocoder = CLGeocoder()
     
-    // Function to format precipitation intensity from m/s to mm/h
     private func formatPrecipitation(_ precipitation: Measurement<UnitSpeed>) -> String {
-        // Convert to meters per second if it's not already
-        let metersPerSecond = precipitation.converted(to: .metersPerSecond).value
-        
-        // Convert from m/s to mm/h (1 m/s = 3600 mm/h)
-        let mmPerHour = metersPerSecond * 3600
-        
-        // Format with appropriate precision
-        if mmPerHour < 0.1 {
-            return "Trace"
-        } else if mmPerHour < 1.0 {
-            return String(format: "%.1f mm/h", mmPerHour)
-        } else {
-            return String(format: "%.0f mm/h", mmPerHour)
-        }
+        WeatherFormatting.precipitation(precipitation)
     }
     
     // Function to convert coordinates to location name
@@ -87,26 +74,14 @@ struct CurrentWeatherView: View {
         }
     }
     
-    // Function to determine icon color based on symbol name
+    // Maps the core's tint category to a Color
     private func iconColor(for symbolName: String) -> Color {
-        let lowercased = symbolName.lowercased()
-        
-        return if lowercased.contains("sun") {
-            // Pastel orange
-            Color.orange.opacity(0.7)
-        } else if lowercased.contains("rain") || lowercased.contains("drizzle") || lowercased.contains("shower") {
-            // Pastel blue
-            Color.blue.opacity(0.6)
-        } else if lowercased.contains("snow") || lowercased.contains("sleet") || lowercased.contains("ice") {
-            // Pastel cyan
-            Color.cyan.opacity(0.5)
-            
-        } else if lowercased.contains("cloud") || lowercased.contains("fog") || lowercased.contains("mist") {
-            // Pastel gray
-            Color.teal.opacity(0.6)
-        } else {
-            // Gentle pastel off-white
-            Color.indigo.opacity(0.7)
+        switch WeatherSymbols.tint(for: symbolName) {
+        case .sun: Color.orange.opacity(0.7)
+        case .rain: Color.blue.opacity(0.6)
+        case .snow: Color.cyan.opacity(0.5)
+        case .cloud: Color.teal.opacity(0.6)
+        case .neutral: Color.indigo.opacity(0.7)
         }
     }
 

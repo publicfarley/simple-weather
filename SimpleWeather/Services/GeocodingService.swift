@@ -1,4 +1,5 @@
 import Foundation
+import WeatherCore
 import CoreLocation
 
 @Observable
@@ -63,23 +64,13 @@ class GeocodingService {
     }
     
     private func formatLocationName(from placemark: CLPlacemark) -> String {
-        var components: [String] = []
-        
-        if let locality = placemark.locality {
-            components.append(locality)
-        }
-        
-        if let administrativeArea = placemark.administrativeArea {
-            components.append(administrativeArea)
-        }
-        
-        if let country = placemark.country {
-            components.append(country)
-        }
-        
-        return components.isEmpty ? "Unknown Location" : components.joined(separator: ", ")
+        PlaceName(
+            locality: placemark.locality,
+            region: placemark.administrativeArea,
+            country: placemark.country
+        ).display
     }
-    
+
     private func withTimeout<T>(_ timeout: TimeInterval, operation: @escaping () async throws -> T) async throws -> T {
         return try await withThrowingTaskGroup(of: T.self) { group in
             group.addTask {

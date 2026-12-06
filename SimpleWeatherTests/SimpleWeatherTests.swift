@@ -309,7 +309,7 @@ struct WeatherDataModelTests {
     func currentWeatherModel() {
         let currentWeather = createMockCurrentWeather()
         
-        #expect(!currentWeather.id.uuidString.isEmpty)
+        #expect(currentWeather.id == currentWeather.date)
         #expect(currentWeather.temperature.value > 0)
         #expect(currentWeather.conditionDescription.isEmpty == false)
         #expect(currentWeather.conditionSymbolName.isEmpty == false)
@@ -321,7 +321,7 @@ struct WeatherDataModelTests {
     func dailyForecastModel() {
         let forecast = createMockDailyForecast()
         
-        #expect(!forecast.id.uuidString.isEmpty)
+        #expect(forecast.id == forecast.date)
         #expect(forecast.highTemperature.value >= forecast.lowTemperature.value)
         #expect(forecast.conditionSymbolName.isEmpty == false)
         #expect(forecast.conditionDescription.isEmpty == false)
@@ -332,7 +332,7 @@ struct WeatherDataModelTests {
     func hourlyForecastModel() {
         let forecast = createMockHourlyForecast()
         
-        #expect(!forecast.id.uuidString.isEmpty)
+        #expect(forecast.id == forecast.date)
         #expect(forecast.temperature.value != 0)
         #expect(forecast.conditionSymbolName.isEmpty == false)
         #expect(forecast.conditionDescription.isEmpty == false)
@@ -342,20 +342,23 @@ struct WeatherDataModelTests {
     @Test("Weather models Hashable conformance")
     func weatherModelsHashableConformance() {
         let currentWeather1 = createMockCurrentWeather()
-        let currentWeather2 = createMockCurrentWeather()
+        let currentWeather2 = currentWeather1
         
-        // Different instances should have different hashes due to different UUIDs
-        #expect(currentWeather1.hashValue != currentWeather2.hashValue)
+        // Equality is by value now (no random UUID): same values hash and compare equal
+        #expect(currentWeather1 == currentWeather2)
+        #expect(currentWeather1.hashValue == currentWeather2.hashValue)
         
         let dailyForecast1 = createMockDailyForecast()
-        let dailyForecast2 = createMockDailyForecast()
+        let dailyForecast2 = dailyForecast1
         
-        #expect(dailyForecast1.hashValue != dailyForecast2.hashValue)
+        #expect(dailyForecast1 == dailyForecast2)
+        #expect(dailyForecast1.hashValue == dailyForecast2.hashValue)
         
         let hourlyForecast1 = createMockHourlyForecast()
-        let hourlyForecast2 = createMockHourlyForecast()
+        let hourlyForecast2 = hourlyForecast1
         
-        #expect(hourlyForecast1.hashValue != hourlyForecast2.hashValue)
+        #expect(hourlyForecast1 == hourlyForecast2)
+        #expect(hourlyForecast1.hashValue == hourlyForecast2.hashValue)
     }
 }
 

@@ -1,6 +1,7 @@
 import Foundation
 import CoreLocation
 import Combine
+import WeatherCore
 
 @Observable
 class LocationManager: NSObject, CLLocationManagerDelegate {
@@ -59,7 +60,9 @@ class LocationManager: NSObject, CLLocationManagerDelegate {
             // If we used a cached location and the new location is significantly different, update
             if didUseCachedLocation {
                 if let oldLocation = self.location,
-                   newLocation.distance(from: oldLocation) > 1000 { // 1km threshold
+                   let old = oldLocation.coreCoordinate,
+                   let new = newLocation.coreCoordinate,
+                   Geo.isSignificantMove(from: old, to: new) {
                     updateLocation(newLocation)
                 }
             } else {

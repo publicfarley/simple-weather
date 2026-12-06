@@ -1,6 +1,7 @@
 import CoreLocation
 import Foundation
 import SwiftData
+import WeatherCore
 
 @Model
 final class CachedLocation {
@@ -19,7 +20,6 @@ final class CachedLocation {
     }
     
     var isStale: Bool {
-        let cacheExpiration: TimeInterval = 60 * 60 * 24 // 24 hours
-        return abs(timestamp.timeIntervalSinceNow) > cacheExpiration
+        Staleness.isStale(cachedAt: timestamp, now: Date(), maxAge: Staleness.locationMaxAge)
     }
 }
