@@ -6,6 +6,11 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		C0DE00000000000000000004 /* WeatherCore in Frameworks */ = {isa = PBXBuildFile; productRef = C0DE00000000000000000002 /* WeatherCore */; };
+		C0DE00000000000000000005 /* WeatherLive in Frameworks */ = {isa = PBXBuildFile; productRef = C0DE00000000000000000003 /* WeatherLive */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXContainerItemProxy section */
 		B4D3481F2DE5682800C97B9B /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -60,6 +65,8 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				C0DE00000000000000000004 /* WeatherCore in Frameworks */,
+				C0DE00000000000000000005 /* WeatherLive in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -119,6 +126,8 @@
 			);
 			name = SimpleWeather;
 			packageProductDependencies = (
+				C0DE00000000000000000002 /* WeatherCore */,
+				C0DE00000000000000000003 /* WeatherLive */,
 			);
 			productName = SimpleWeather;
 			productReference = B4D348112DE5682700C97B9B /* SimpleWeather.app */;
@@ -197,6 +206,9 @@
 				Base,
 			);
 			mainGroup = B4D348082DE5682700C97B9B;
+			packageReferences = (
+				C0DE00000000000000000001 /* XCLocalSwiftPackageReference "Packages/SimpleWeatherCore" */,
+			);
 			minimizedProjectReferenceProxies = 1;
 			preferredProjectObjectVersion = 77;
 			productRefGroup = B4D348122DE5682700C97B9B /* Products */;
@@ -571,6 +583,24 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		C0DE00000000000000000001 /* XCLocalSwiftPackageReference "Packages/SimpleWeatherCore" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/SimpleWeatherCore;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		C0DE00000000000000000002 /* WeatherCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = WeatherCore;
+		};
+		C0DE00000000000000000003 /* WeatherLive */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = WeatherLive;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = B4D348092DE5682700C97B9B /* Project object */;
 }

@@ -48,3 +48,7 @@ fastlane/test_output
 # Playgrounds
 timeline.xctimeline
 playground.xcworkspace
+
+# SwiftPM
+.build/
+.swiftpm/
