@@ -154,3 +154,40 @@ struct AppFeatureSearchTests {
         #expect(r.state.places.saved.count == 1)
     }
 }
+
+@Suite("AppFeature splash")
+struct AppFeatureSplashTests {
+    @Test("launch starts a 3 second splash timer, and finishing it hides the splash")
+    func splash() {
+        let r = AppFeature.reduce(.init(), .appLaunched(at: t0))
+        #expect(r.state.isSplashVisible)
+        #expect(r.effects.contains(.startSplashTimer(seconds: 3)))
+        #expect(!AppFeature.reduce(r.state, .splashTimerFinished).state.isSplashVisible)
+    }
+
+    @Test("the timer effect reports completion, and a cancelled sleep reports nothing")
+    func timerEffect() async {
+        func env(_ sleep: @escaping @Sendable (Duration) async throws -> Void) -> AppEnvironment {
+            var e = AppEnvironment.stub
+            e.location.sleep = sleep
+            return e
+        }
+        let done = await AppFeature.perform(.startSplashTimer(seconds: 3), env { _ in })
+        #expect(done.count == 1)
+        let cancelled = await AppFeature.perform(.startSplashTimer(seconds: 3), env { _ in throw CancellationError() })
+        #expect(cancelled.isEmpty)
+    }
+}
+
+extension AppEnvironment {
+    fileprivate static var stub: AppEnvironment {
+        AppEnvironment(
+            weather: WeatherEnvironment(client: WeatherClient { _ in throw WeatherFetchError.offline }, now: { t0 }),
+            location: LocationEnvironment(now: { t0 }, requestAuthorization: {}, requestFix: {}, loadCachedFix: { nil },
+                                          saveFix: { _ in }, sleep: { _ in }),
+            places: PlacesEnvironment(loadSavedPlaces: { [] }, savePlace: { _ in }, deletePlaces: { _ in },
+                                      reverseGeocode: { _ in nil }),
+            search: SearchEnvironment(search: { _ in [] })
+        )
+    }
+}

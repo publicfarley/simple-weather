@@ -13,26 +13,32 @@ This is a Swift/SwiftUI application targeting iOS and watchOS platforms, built w
 - **Declarative UI**: Leverage SwiftUI's declarative paradigm for both iOS and watchOS
 
 ### Project Structure
+
+The app follows a functional core, imperative shell (FCIS) split. See `docs/fcis-migration-plan.md`.
+
 ```
-Project/
-├── Shared/                 # Shared code between iOS and watchOS
-│   ├── Models/            # SwiftData models and value types
-│   ├── ViewModels/        # Observable view models (structs when possible)
-│   ├── Services/          # Business logic and data services
-│   └── Utilities/         # Helper functions and extensions
-├── iOS/                   # iOS-specific implementation
-│   ├── Views/            # iOS SwiftUI views
-│   ├── Navigation/       # iOS navigation logic
-│   └── Resources/        # iOS assets and configurations
-├── watchOS/              # watchOS-specific implementation
-│   ├── Views/           # watchOS SwiftUI views
-│   ├── Complications/   # Watch complications
-│   └── Resources/       # watchOS assets and configurations
-└── Tests/               # Unit and integration tests
-    ├── SharedTests/     # Tests for shared components
-    ├── iOSTests/       # iOS-specific tests
-    └── watchOSTests/   # watchOS-specific tests
+SimpleWeather/                      # iOS app target: views, App, and wiring only
+├── SimpleWeatherApp.swift          # App entry; owns the Store
+├── Views/                          # SwiftUI views; render Store state, dispatch actions
+├── Models/                         # SwiftData models and display-model mappings
+├── Services/                       # PlaceRepository (@ModelActor), LiveEnvironment
+SimpleWeatherTests/                 # App-target tests (display mapping, repository)
+Packages/SimpleWeatherCore/         # Local Swift package (iOS 17+, macOS 14+, watchOS 10+)
+├── Sources/WeatherCore/            # Pure core: no WeatherKit/CoreLocation/MapKit/SwiftUI/SwiftData
+│   ├── Domain/                     # Value types (Coordinate, Place, Forecast, ...)
+│   ├── Rules/                      # Pure functions (staleness, windows, formatting, ...)
+│   ├── Features/                   # Reducers: Weather, Location, Places, Search, App, ScreenState
+│   ├── Feature.swift, Reduced.swift, Store.swift
+├── Sources/WeatherLive/            # Adapters: WeatherKit, CoreLocation, MapKit
+└── Tests/WeatherCoreTests/         # Swift Testing suites; run with `swift test`
 ```
+
+There is no watchOS target yet; the core package already builds for watchOS.
+
+### Feature pattern
+- `reduce(state, action) -> Reduced<State, Effect>` is pure: no clock, I/O or randomness.
+- `perform(effect, env) async -> [Action]` is the only impure part; capabilities come from the `Environment` value.
+- Time and `Calendar` are passed in as values. Responses carry the request they answer so stale ones are dropped.
 
 ## Development Setup
 
@@ -582,4 +588,4 @@ This document represents the current state and standards for the project. Update
 ## Development Notes
 
 ### Build Environment
-- **Always use iPhone 16 to build the project**
+- Build and test on an iPhone simulator; the app target uses Swift 6 language mode

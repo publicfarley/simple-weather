@@ -1,0 +1,13 @@
+included:
+  - SimpleWeather
+  - SimpleWeatherTests
+  - Packages/SimpleWeatherCore/Sources
+  - Packages/SimpleWeatherCore/Tests
+excluded:
+  - .build
+line_length:
+  warning: 140
+  error: 200
+force_unwrapping: warning
+disabled_rules:
+  - trailing_whitespace

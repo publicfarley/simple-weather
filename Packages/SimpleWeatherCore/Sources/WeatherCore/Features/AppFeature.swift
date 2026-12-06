@@ -24,6 +24,7 @@ public enum AppFeature: Feature {
         public var location = LocationFeature.State()
         public var places = PlacesFeature.State()
         public var search = SearchFeature.State()
+        public var isSplashVisible = true
         /// The time of the latest action that carried one; used for wired weather requests.
         public var clock = Date.distantPast
         public init() {}
@@ -39,6 +40,7 @@ public enum AppFeature: Feature {
         case selected(PlaceID, at: Date)
         case useCurrentLocationTapped(at: Date)
         case refreshRequested(at: Date)
+        case splashTimerFinished
     }
 
     public enum Effect: Equatable, Sendable {
@@ -46,6 +48,7 @@ public enum AppFeature: Feature {
         case location(LocationFeature.Effect)
         case places(PlacesFeature.Effect)
         case search(SearchFeature.Effect)
+        case startSplashTimer(seconds: Int)
     }
 
     public typealias Environment = AppEnvironment
@@ -80,6 +83,7 @@ public enum AppFeature: Feature {
         case let .search(a): search(a)
         case let .appLaunched(at):
             s.clock = at
+            effects.append(.startSplashTimer(seconds: 3))
             location(.launched)
             places(.launched)
         case let .scenePhaseBecameActive(at):
@@ -94,6 +98,8 @@ public enum AppFeature: Feature {
             s.clock = at
             location(.refreshRequested)
             places(.selectCurrent)
+        case .splashTimerFinished:
+            s.isSplashVisible = false
         case let .refreshRequested(at):
             s.clock = at
             location(.refreshRequested)
@@ -112,10 +118,13 @@ public enum AppFeature: Feature {
 
     public static func perform(_ effect: Effect, _ env: Environment) async -> [Action] {
         switch effect {
-        case let .weather(e): await WeatherFeature.perform(e, env.weather).map(Action.weather)
-        case let .location(e): await LocationFeature.perform(e, env.location).map(Action.location)
-        case let .places(e): await PlacesFeature.perform(e, env.places).map(Action.places)
-        case let .search(e): await SearchFeature.perform(e, env.search).map(Action.search)
+        case let .weather(e): return await WeatherFeature.perform(e, env.weather).map(Action.weather)
+        case let .location(e): return await LocationFeature.perform(e, env.location).map(Action.location)
+        case let .places(e): return await PlacesFeature.perform(e, env.places).map(Action.places)
+        case let .search(e): return await SearchFeature.perform(e, env.search).map(Action.search)
+        case let .startSplashTimer(seconds):
+            do { try await env.location.sleep(.seconds(seconds)) } catch { return [] }
+            return [.splashTimerFinished]
         }
     }
 }

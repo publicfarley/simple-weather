@@ -12,8 +12,6 @@ import WeatherLive
 
 @main
 struct SimpleWeatherApp: App {
-    @State private var isShowingSplash = true
-    
     let container: ModelContainer
     @State private var weatherStore: Store<AppFeature>
     private let locationEvents: AsyncStream<AppFeature.Action>
@@ -34,20 +32,13 @@ struct SimpleWeatherApp: App {
     var body: some Scene {
         WindowGroup {
             Group {
-                if isShowingSplash {
+                if weatherStore.state.isSplashVisible {
                     SplashScreenView()
-                        .onAppear {
-                            // Dismiss splash screen after 3 seconds
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
-                                withAnimation(.easeInOut(duration: 0.5)) {
-                                    isShowingSplash = false
-                                }
-                            }
-                        }
                 } else {
                     LocationTabView()
                 }
             }
+            .animation(.easeInOut(duration: 0.5), value: weatherStore.state.isSplashVisible)
             .environment(weatherStore)
             .task {
                 weatherStore.dispatch(.appLaunched(at: Date()))

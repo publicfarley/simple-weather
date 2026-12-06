@@ -39,8 +39,10 @@ struct StarfieldView: View {
                 // Start animation
                 let size = geometry.size
                 timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in
-                    withAnimation {
-                        updateStars(in: size)
+                    MainActor.assumeIsolated {
+                        withAnimation {
+                            updateStars(in: size)
+                        }
                     }
                 }
             }
