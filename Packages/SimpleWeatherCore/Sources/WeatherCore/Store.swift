@@ -40,10 +40,11 @@ public final class Store<F: Feature> {
 
     /// Consumes a long-lived event source (e.g. location events) for the Store's lifetime.
     public func run<S: AsyncSequence>(subscription: S) async where S.Element == F.Action {
+        // Iterate with `next(isolation:)` so the iterator stays on the main actor rather than
+        // being sent to a @concurrent context, which the generic `for try await` loop would do.
+        var iterator = subscription.makeAsyncIterator()
         do {
-            // The IsolatedConformances warning on this loop is a known compiler limitation for generic
-            // sequences; `next(isolation:)` would avoid it but needs macOS 15 / iOS 18.
-            for try await action in subscription { dispatch(action) }
+            while let action = try await iterator.next(isolation: #isolation) { dispatch(action) }
         } catch {}
     }
 

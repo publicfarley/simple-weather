@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "SimpleWeatherCore",
-    platforms: [.iOS(.v17), .watchOS(.v10), .macOS(.v14)],
+    platforms: [.iOS("27.0"), .watchOS("27.0"), .macOS("27.0")],
     products: [
         .library(name: "WeatherCore", targets: ["WeatherCore"]),
         .library(name: "WeatherLive", targets: ["WeatherLive"]),

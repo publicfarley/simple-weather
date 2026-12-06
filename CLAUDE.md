@@ -23,7 +23,7 @@ SimpleWeather/                      # iOS app target: views, App, and wiring onl
 ├── Models/                         # SwiftData models and display-model mappings
 ├── Services/                       # PlaceRepository (@ModelActor), LiveEnvironment
 SimpleWeatherTests/                 # App-target tests (display mapping, repository)
-Packages/SimpleWeatherCore/         # Local Swift package (iOS 17+, macOS 14+, watchOS 10+)
+Packages/SimpleWeatherCore/         # Local Swift package (iOS 27+, macOS 27+, watchOS 27+)
 ├── Sources/WeatherCore/            # Pure core: no WeatherKit/CoreLocation/MapKit/SwiftUI/SwiftData
 │   ├── Domain/                     # Value types (Coordinate, Place, Forecast, ...)
 │   ├── Rules/                      # Pure functions (staleness, windows, formatting, ...)
@@ -44,7 +44,7 @@ There is no watchOS target yet; the core package already builds for watchOS.
 
 ### Prerequisites
 - Xcode 15.0+
-- iOS 17.0+ / watchOS 10.0+
+- iOS 27.0+ / macOS 27.0+ / watchOS 27.0+
 - Swift 5.9+
 
 ### Initial Setup
