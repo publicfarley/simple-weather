@@ -55,3 +55,6 @@ playground.xcworkspace
 # SwiftPM
 .build/
 .swiftpm/
+
+# Claude Code project instructions (local only)
+CLAUDE.md
