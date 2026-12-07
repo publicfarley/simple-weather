@@ -9,7 +9,7 @@ This is a Swift/SwiftUI application targeting iOS and watchOS platforms, built w
 ### Core Principles
 - **Pure Functional Style**: Emphasize pure functions, immutability, and predictable data flow
 - **Value Types First**: Prefer `struct` and `enum` over `class` wherever possible
-- **SwiftData Integration**: Modern data persistence with type-safe model definitions
+- **File-based persistence**: saved places and the cached fix live in one JSON file, behind the `PlaceStore` actor
 - **Declarative UI**: Leverage SwiftUI's declarative paradigm for both iOS and watchOS
 
 ### Project Structure
@@ -20,8 +20,8 @@ The app follows a functional core, imperative shell (FCIS) split. See `docs/fcis
 SimpleWeather/                      # iOS app target: views, App, and wiring only
 ├── SimpleWeatherApp.swift          # App entry; owns the Store
 ├── Views/                          # SwiftUI views; render Store state, dispatch actions
-├── Models/                         # SwiftData models and display-model mappings
-├── Services/                       # PlaceRepository (@ModelActor), LiveEnvironment
+├── Models/                         # Display-model mappings
+├── Services/                       # PlaceStore (actor, JSON file), LiveEnvironment
 SimpleWeatherTests/                 # App-target tests (display mapping, repository)
 Packages/SimpleWeatherCore/         # Local Swift package (iOS 27+, macOS 27+, watchOS 27+)
 ├── Sources/WeatherCore/            # Pure core: no WeatherKit/CoreLocation/MapKit/SwiftUI/SwiftData
