@@ -9,9 +9,9 @@ let package = Package(
         .library(name: "WeatherLive", targets: ["WeatherLive"]),
     ],
     targets: [
-        // Pure functional core: no WeatherKit, SwiftUI, UIKit, CoreLocation, MapKit or SwiftData.
+        // Pure functional core: no WeatherKit, SwiftUI, UIKit, CoreLocation or MapKit.
         .target(name: "WeatherCore"),
-        // Imperative shell adapters (WeatherKit, CoreLocation, MapKit, SwiftData).
+        // Imperative shell adapters (WeatherKit, CoreLocation, MapKit).
         .target(name: "WeatherLive", dependencies: ["WeatherCore"]),
         .testTarget(name: "WeatherCoreTests", dependencies: ["WeatherCore"]),
     ]

@@ -1,7 +1,7 @@
-## Product Requirements Document: "Animated Weather" (Working Title)
+## Product Requirements Document: SimpleWeather
 
 **1. Introduction**
-This document outlines the product requirements for "Animated Weather," an iOS weather application designed for general users. The app will provide current weather conditions and a 7-day forecast for the user's current location, distinguished by its playful design and engaging animations.
+This document outlines the product requirements for SimpleWeather, an iPhone and iPad weather application designed for general users. The app provides current weather conditions, an hourly forecast and a 7-day forecast for the user's current location and saved places, distinguished by its playful design and engaging animations.
 
 **2. Goals**
 *   To provide users with accurate and easy-to-understand weather information for their current location.
@@ -9,7 +9,7 @@ This document outlines the product requirements for "Animated Weather," an iOS w
 *   To develop a native iOS application using Swift and SwiftUI, leveraging Apple's WeatherKit for data.
 
 **3. Target Audience**
-*   General iOS users who need a quick and visually appealing way to check the weather.
+*   General iPhone and iPad users who need a quick and visually appealing way to check the weather.
 
 **4. Product Features**
 
@@ -22,6 +22,8 @@ This document outlines the product requirements for "Animated Weather," an iOS w
             *   Show humidity levels.
             *   Display UV index.
             *   Show precipitation chance and amount.
+        *   **Hourly Forecast:**
+            *   Display the next 12 hours: time, condition icon and temperature.
         *   **7-Day Forecast:**
             *   Display a 7-day forecast, showing:
                 *   Day of the week.
@@ -50,7 +52,7 @@ This document outlines the product requirements for "Animated Weather," an iOS w
             *   Weather information will be presented clearly and concisely.
 
     **4.3. Technical Requirements**
-        *   **Platform:** iOS.
+        *   **Platform:** iOS and iPadOS (iPad uses a sidebar for locations in regular widths).
         *   **Programming Language & Framework:** Swift & SwiftUI.
         *   **Weather Data Source:** Apple WeatherKit.
             *   Requires appropriate Apple Developer Program membership and configuration for WeatherKit access.
@@ -69,8 +71,7 @@ This document outlines the product requirements for "Animated Weather," an iOS w
 **6. Monetization**
 *   Not applicable for the initial version.
 
-**7. Future Considerations (Out of Scope for V1)**
-*   Hourly forecast.
+**7. Future Considerations**
 *   Weather alerts/notifications.
 *   Customizable units (Celsius/Fahrenheit).
 *   Widgets.
