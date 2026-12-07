@@ -35,10 +35,12 @@ extension WeatherFetchError {
 
 extension PlaceCandidate {
     /// Copies the map item's address parts into a `PlaceName`, then parses at the boundary.
+    /// The item's own name comes first: for some cities the address's city name includes a
+    /// borough ("Southwark, London" for a "London" result).
     init?(mapItem: MKMapItem) {
         let address = mapItem.addressRepresentations
         let name = PlaceName(
-            locality: address?.cityName ?? mapItem.name, country: address?.regionName
+            locality: mapItem.name ?? address?.cityName, country: address?.regionName
         ).display
         let coordinate = mapItem.location.coordinate
         self.init(name: name, latitude: coordinate.latitude, longitude: coordinate.longitude,
