@@ -6,7 +6,6 @@ struct LocationTabView: View {
     @Environment(\.scenePhase) private var scenePhase
 
     @State private var showingLocationList = false
-    @State private var showingSearch = false
     @State private var showingAbout = false
 
     private var title: String {
@@ -27,22 +26,11 @@ struct LocationTabView: View {
                                     .accessibilityLabel("Locations")
                             }
                         }
-
-                        ToolbarItem(placement: .navigationBarTrailing) {
-                            Button(action: { showingSearch = true }) {
-                                Image(systemName: "plus.circle")
-                                    .imageScale(.large)
-                                    .accessibilityLabel("Add Location")
-                            }
-                        }
                     }
                 }
         }
         .sheet(isPresented: $showingLocationList) {
             LocationListView()
-        }
-        .sheet(isPresented: $showingSearch) {
-            LocationSearchView()
         }
         .onChange(of: scenePhase) { old, new in
             if new == .active && old != .active {
