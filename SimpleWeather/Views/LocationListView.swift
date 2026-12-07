@@ -28,18 +28,17 @@ struct LocationListView: View {
                             .cardRow()
                         }
                         .onDelete { store.dispatch(.places(.remove(at: $0))) }
-                    } footer: {
-                        if !places.saved.isEmpty {
-                            Text("Swipe left on a place to remove it.")
-                        }
                     }
-
-                    Section {
-                        Button {
-                            showingAddLocation = true
-                        } label: {
-                            Label("Add a Place", systemImage: "plus")
-                        }
+                }
+                // Pinned below the list so it stays visible however many places there are.
+                .safeAreaInset(edge: .bottom) {
+                    if !places.saved.isEmpty {
+                        Text("Swipe left on a place to remove it.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                            .background(Color(.systemGroupedBackground))
                     }
                 }
             }
