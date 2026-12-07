@@ -99,3 +99,39 @@ extension StoreTests {
     }
 }
 
+
+extension StoreTests {
+    @Test("dispatch(_:until:) returns once the state meets the condition, not when every effect ends")
+    @MainActor
+    func dispatchUntilCondition() async {
+        let gate = AsyncStream<Void>.makeStream()
+        let store = Store<Slow>(initial: .init(), environment: { for await _ in gate.stream { break } })
+        let waiter = Task { @MainActor in
+            await store.dispatch(.start, until: { $0.events.contains("done") })
+            return store.state.events
+        }
+        gate.continuation.yield()
+        #expect(await waiter.value == ["start", "done"])
+    }
+
+    @Test("dispatch(_:until:) returns at once when the condition already holds")
+    @MainActor
+    func dispatchUntilAlreadyTrue() async {
+        let gate = AsyncStream<Void>.makeStream()
+        let store = Store<Slow>(initial: .init(), environment: { for await _ in gate.stream { break } })
+        await store.dispatch(.start, until: { $0.events.contains("start") })
+        #expect(store.state.events == ["start"])
+        gate.continuation.yield()
+        await store.idle()
+    }
+
+    @Test("a cancelled wait returns without the condition being met")
+    @MainActor
+    func cancelledWaitReturns() async {
+        let store = Store<Counter>(initial: .init(), environment: ())
+        let waiter = Task { @MainActor in await store.wait(until: { $0.value == 99 }) }
+        waiter.cancel()
+        await waiter.value
+        #expect(store.state.value == 0)
+    }
+}

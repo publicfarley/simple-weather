@@ -1,6 +1,6 @@
 # Simple Weather
 
-A small iOS weather app (SwiftUI, SwiftData, WeatherKit, MapKit).
+A small iOS weather app (SwiftUI, WeatherKit, MapKit; saved places are kept in a JSON file).
 
 ## Architecture
 

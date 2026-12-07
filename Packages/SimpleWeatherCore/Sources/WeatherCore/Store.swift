@@ -9,6 +9,14 @@ public final class Store<F: Feature> {
     private let environment: F.Environment
     @ObservationIgnored private var running: [Int: Task<Void, Never>] = [:]
     @ObservationIgnored private var nextTaskID = 0
+    /// Callers suspended in `wait(until:)`, resumed when the state first meets their condition.
+    @ObservationIgnored private var waiters: [Int: Waiter] = [:]
+    @ObservationIgnored private var nextWaiterID = 0
+
+    private struct Waiter {
+        let condition: (F.State) -> Bool
+        let continuation: CheckedContinuation<Void, Never>
+    }
 
     public init(initial: F.State, environment: F.Environment) {
         self.state = initial
@@ -17,9 +25,7 @@ public final class Store<F: Feature> {
 
     /// Applies `action` and runs its effects to completion, including follow-up actions.
     public func send(_ action: F.Action) async {
-        let reduced = F.reduce(state, action)
-        state = reduced.state
-        for effect in reduced.effects {
+        for effect in apply(action) {
             let followUps = await F.perform(effect, environment)
             for next in followUps { await send(next) }
         }
@@ -28,9 +34,32 @@ public final class Store<F: Feature> {
     /// Applies `action` now and runs its effects in the background. Use for events and for
     /// effects that wait (timeouts), so nothing queues behind them.
     public func dispatch(_ action: F.Action) {
-        let reduced = F.reduce(state, action)
-        state = reduced.state
-        for effect in reduced.effects { spawn(effect) }
+        for effect in apply(action) { spawn(effect) }
+    }
+
+    /// Dispatches `action`, then waits until the state meets `condition`, however long other
+    /// effects (timeouts, say) keep running. For pull-to-refresh and similar.
+    public func dispatch(_ action: F.Action, until condition: @escaping (F.State) -> Bool) async {
+        dispatch(action)
+        await wait(until: condition)
+    }
+
+    /// Waits until the state meets `condition`. Returns early if the calling task is cancelled.
+    public func wait(until condition: @escaping (F.State) -> Bool) async {
+        guard !condition(state) else { return }
+        let id = nextWaiterID
+        nextWaiterID += 1
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled {
+                    continuation.resume()
+                } else {
+                    waiters[id] = Waiter(condition: condition, continuation: continuation)
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.resumeWaiter(id) }
+        }
     }
 
     /// Waits until every background effect started by `dispatch` has finished.
@@ -46,6 +75,17 @@ public final class Store<F: Feature> {
         do {
             while let action = try await iterator.next(isolation: #isolation) { dispatch(action) }
         } catch {}
+    }
+
+    private func apply(_ action: F.Action) -> [F.Effect] {
+        let reduced = F.reduce(state, action)
+        state = reduced.state
+        for (id, waiter) in waiters where waiter.condition(state) { resumeWaiter(id) }
+        return reduced.effects
+    }
+
+    private func resumeWaiter(_ id: Int) {
+        waiters.removeValue(forKey: id)?.continuation.resume()
     }
 
     private func spawn(_ effect: F.Effect) {

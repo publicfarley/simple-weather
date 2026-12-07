@@ -1,120 +1,55 @@
 import SwiftUI
 
-struct Star: Identifiable {
-    let id = UUID()
-    var x: CGFloat
-    var y: CGFloat
-    var size: CGFloat
+/// Where one star is at one moment, for a view of a given size.
+struct StarFrame: Equatable {
+    var position: CGPoint
+    var diameter: CGFloat
     var opacity: Double
-    var speed: CGFloat
-    var angle: CGFloat // Direction angle in radians
+}
+
+/// Stars flying outward from the centre, as a pure function of time. Each star repeats a
+/// cycle from near the centre to the far corner; nothing is stored between frames.
+enum Starfield {
+    static let starCount = 100
+
+    static func star(_ index: Int, at time: TimeInterval, in size: CGSize) -> StarFrame {
+        let noise = { IconAnimation.noise(index, $0 + 100) }
+        let center = CGPoint(x: size.width / 2, y: size.height / 2)
+        let maxDistance = hypot(size.width / 2, size.height / 2)
+        let startRadius = noise(1) * Double(min(size.width, size.height)) * 0.1
+        let speed = 20 + 40 * noise(2)                       // points per second
+        let travel = max(Double(maxDistance) - startRadius, 1)
+        let lifetime = travel / speed
+        let progress = IconAnimation.fraction(time / lifetime + noise(3))
+        let radius = startRadius + progress * travel
+        let angle = 2 * Double.pi * noise(4)
+
+        // Fade out over the last 30% of the way to the corner.
+        let fadeStart = 0.7 * Double(maxDistance)
+        let fade = radius > fadeStart ? max(0, 1 - (radius - fadeStart) / (0.3 * Double(maxDistance))) : 1
+        return StarFrame(
+            position: CGPoint(x: center.x + CGFloat(cos(angle) * radius), y: center.y + CGFloat(sin(angle) * radius)),
+            diameter: CGFloat(2 + 4 * noise(5) + 0.6 * progress * lifetime),   // grows as it nears
+            opacity: (0.2 + 0.8 * noise(6)) * fade
+        )
+    }
 }
 
 struct StarfieldView: View {
-    @State private var stars: [Star] = []
-    @State private var timer: Timer? = nil
-    private let starCount = 100
-    private let minSize: CGFloat = 2 // Reduced from 4 to 2
-    private let maxSize: CGFloat = 6 // Reduced from 12 to 6
-    
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        GeometryReader { geometry in
-            ZStack {
-                Color.black
-                
-                ForEach(stars) { star in
-                    Circle()
-                        .fill(Color.white)
-                        .frame(width: star.size, height: star.size)
-                        .position(x: star.x, y: star.y)
-                        .opacity(star.opacity)
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: reduceMotion)) { timeline in
+            let time = timeline.date.timeIntervalSinceReferenceDate
+            Canvas { context, size in
+                context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.black))
+                for index in 0..<Starfield.starCount {
+                    let star = Starfield.star(index, at: time, in: size)
+                    let rect = CGRect(x: star.position.x - star.diameter / 2, y: star.position.y - star.diameter / 2,
+                                      width: star.diameter, height: star.diameter)
+                    context.opacity = star.opacity
+                    context.fill(Path(ellipseIn: rect), with: .color(.white))
                 }
-            }
-            .onAppear {
-                // Initialize stars across the entire view
-                stars = (0..<starCount).map { _ in
-                    createRandomStar(in: geometry.size)
-                }
-                
-                // Start animation
-                let size = geometry.size
-                timer = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in
-                    MainActor.assumeIsolated {
-                        withAnimation {
-                            updateStars(in: size)
-                        }
-                    }
-                }
-            }
-            .onDisappear {
-                timer?.invalidate()
-                timer = nil
-            }
-        }
-    }
-    
-    private func createRandomStar(in size: CGSize) -> Star {
-        // Distribute stars across the entire view
-        let startX = CGFloat.random(in: 0...size.width)
-        let startY = CGFloat.random(in: 0...size.height)
-        
-        // Random direction angle (determines the trajectory)
-        let directionAngle = CGFloat.random(in: 0...(2 * .pi))
-        
-        return Star(
-            x: startX,
-            y: startY,
-            size: CGFloat.random(in: minSize...maxSize),
-            opacity: Double.random(in: 0.2...1.0),
-            speed: CGFloat.random(in: 1.0...3.0),
-            angle: directionAngle
-        )
-    }
-    
-    private func updateStars(in size: CGSize) {
-        let centerX = size.width / 2
-        let centerY = size.height / 2
-        
-        for i in 0..<stars.count {
-            // Move stars away from the center to create a 'flying outward' effect
-            let directionX = stars[i].x - centerX
-            let directionY = stars[i].y - centerY
-            let distance = sqrt(directionX * directionX + directionY * directionY)
-            
-            // Normalize direction and apply speed
-            if distance > 0 {
-                stars[i].x += (directionX / distance) * stars[i].speed
-                stars[i].y += (directionY / distance) * stars[i].speed
-            }
-            
-            // Increase size as stars get closer to center to create depth effect
-            stars[i].size += 0.03
-            
-            // Calculate distance from center
-            let distanceFromCenter = sqrt(pow(stars[i].x - centerX, 2) + pow(stars[i].y - centerY, 2))
-            let maxDistance = sqrt(pow(size.width / 2, 2) + pow(size.height / 2, 2))
-            
-            // Fade out stars as they reach the edges
-            if distanceFromCenter > maxDistance * 0.7 {
-                stars[i].opacity -= 0.02 // Fade out faster when near edges
-            }
-            
-            // If star goes off screen or becomes invisible, reset it at the center
-            if stars[i].x < 0 || stars[i].x > size.width || 
-               stars[i].y < 0 || stars[i].y > size.height || 
-               stars[i].opacity <= 0 {
-                
-                // Reset star near center
-                let startRadius = min(size.width, size.height) * 0.1
-                let randomRadius = CGFloat.random(in: 0...startRadius)
-                let randomAngle = CGFloat.random(in: 0...(2 * .pi))
-                
-                stars[i].x = centerX + randomRadius * cos(randomAngle)
-                stars[i].y = centerY + randomRadius * sin(randomAngle)
-                stars[i].size = CGFloat.random(in: minSize...maxSize)
-                stars[i].opacity = Double.random(in: 0.2...1.0)
-                stars[i].speed = CGFloat.random(in: 1.0...3.0)
-                stars[i].angle = CGFloat.random(in: 0...(2 * .pi))
             }
         }
     }

@@ -50,6 +50,15 @@ struct AppFeatureWiringTests {
         #expect(r.effects == [.places(.lookUpTimeZone(p.id, ottawa)), .weather(.fetch(ottawa))])
     }
 
+    @Test("the selected place's weather is loading until its fetch ends")
+    func selectedWeatherLoading() {
+        let s = reduceAll(.init(), [.appLaunched(at: t0), .location(.fixReceived(toronto, at: t0))]).state
+        #expect(s.isLoadingSelectedWeather)
+        let done = AppFeature.reduce(s, .weather(.failed(toronto, .offline))).state
+        #expect(!done.isLoadingSelectedWeather)
+        #expect(!AppFeature.State().isLoadingSelectedWeather)
+    }
+
     @Test("selecting another place fetches its weather")
     func selecting() {
         let p = place("Ottawa", ottawa)

@@ -144,6 +144,11 @@ public enum AppFeature: Feature {
 }
 
 extension AppFeature.State {
+    /// True while the selected place's forecast is being fetched; pull-to-refresh waits on it.
+    public var isLoadingSelectedWeather: Bool {
+        places.selected.map { weather.inFlight.contains($0.coordinate) } ?? false
+    }
+
     /// Every place's coordinate, current first, except those whose full forecast is fresh or loading:
     /// their cards reuse it.
     func coordinatesNeedingSummaries(now: Date) -> [Coordinate] {

@@ -5,131 +5,120 @@
 //  Created by Farley Caesar on 2025-05-26.
 //
 
+import Foundation
 import Testing
-import CoreLocation
-import SwiftData
 import WeatherCore
 @testable import SimpleWeather
 
-// MARK: - PlaceRepository Tests
-@Suite("PlaceRepository Tests")
-struct PlaceRepositoryTests {
-    private func makeRepository() throws -> PlaceRepository {
-        let container = try ModelContainer(for: SavedLocation.self, CachedLocation.self,
-                                           configurations: ModelConfiguration(isStoredInMemoryOnly: true))
-        return PlaceRepository(modelContainer: container)
+// MARK: - PlaceStore Tests
+@Suite("PlaceStore Tests")
+struct PlaceStoreTests {
+    /// A file in a fresh directory of its own, so tests share nothing.
+    private func freshFile() -> URL {
+        URL.temporaryDirectory.appending(path: UUID().uuidString).appending(path: "places.json")
     }
 
-    private func place(_ name: String, _ lat: Double, _ lon: Double) -> Place {
-        Place(id: PlaceID(rawValue: UUID()), name: name, coordinate: Coordinate(latitude: lat, longitude: lon)!, kind: .saved)
+    private func place(_ name: String, _ lat: Double, _ lon: Double, zone: String? = nil) throws -> Place {
+        Place(id: PlaceID(rawValue: UUID()), name: name,
+              coordinate: try #require(Coordinate(latitude: lat, longitude: lon)), kind: .saved,
+              timeZone: zone.flatMap(TimeZone.init(identifier:)))
     }
 
-    @Test("saved places round-trip as values, keeping their ids")
-    func roundTrip() async throws {
-        let repo = try makeRepository()
-        let sf = place("San Francisco", 37.7749, -122.4194)
-        try await repo.add(sf)
-        let loaded = try await repo.loadSaved()
-        #expect(loaded == [sf])
+    private func fix(_ lat: Double, at seconds: TimeInterval) throws -> CachedFix {
+        CachedFix(coordinate: try #require(Coordinate(latitude: lat, longitude: lat)),
+                  cachedAt: Date(timeIntervalSince1970: seconds))
+    }
+
+    @Test("with no file yet there are no places and no cached fix")
+    func emptyWhenMissing() async throws {
+        let store = PlaceStore(fileURL: freshFile())
+        #expect(try await store.loadSaved().isEmpty)
+        #expect(try await store.loadFix() == nil)
+    }
+
+    @Test("saved places persist across store instances, keeping ids, order and time zones")
+    func persistsAcrossInstances() async throws {
+        let file = freshFile()
+        let sf = try place("San Francisco", 37.7749, -122.4194, zone: "America/Los_Angeles")
+        let paris = try place("Paris", 48.8566, 2.3522)
+        let writer = PlaceStore(fileURL: file)
+        try await writer.add(sf)
+        try await writer.add(paris)
+        #expect(try await PlaceStore(fileURL: file).loadSaved() == [sf, paris])
+    }
+
+    @Test("adding a place with an id already saved replaces it rather than duplicating")
+    func addSameIDReplaces() async throws {
+        let store = PlaceStore(fileURL: freshFile())
+        let original = try place("Old", 1, 1)
+        let renamed = original.with(name: "New", timeZone: nil)
+        try await store.add(original)
+        try await store.add(renamed)
+        #expect(try await store.loadSaved() == [renamed])
     }
 
     @Test("remove deletes by id")
     func remove() async throws {
-        let repo = try makeRepository()
-        let a = place("A", 1, 1), b = place("B", 2, 2)
-        try await repo.add(a); try await repo.add(b)
-        try await repo.remove([a.id])
-        #expect(try await repo.loadSaved() == [b])
+        let file = freshFile()
+        let store = PlaceStore(fileURL: file)
+        let a = try place("A", 1, 1), b = try place("B", 2, 2)
+        try await store.add(a)
+        try await store.add(b)
+        try await store.remove([a.id])
+        #expect(try await PlaceStore(fileURL: file).loadSaved() == [b])
     }
 
-    @Test("loading discards a detected location persisted by older versions")
-    func legacyCurrentIsDropped() async throws {
-        let container = try ModelContainer(for: SavedLocation.self, CachedLocation.self,
-                                           configurations: ModelConfiguration(isStoredInMemoryOnly: true))
-        let context = ModelContext(container)
-        context.insert(SavedLocation(name: "Old current", coordinate: .init(latitude: 5, longitude: 5), isCurrentLocation: true))
-        try context.save()
-        let repo = PlaceRepository(modelContainer: container)
-        #expect(try await repo.loadSaved().isEmpty)
+    @Test("setting a time zone updates only that place")
+    func setTimeZone() async throws {
+        let file = freshFile()
+        let store = PlaceStore(fileURL: file)
+        let a = try place("A", 1, 1), b = try place("B", 2, 2)
+        try await store.add(a)
+        try await store.add(b)
+        let zone = try #require(TimeZone(identifier: "Asia/Kolkata"))
+        try await store.setTimeZone(zone, for: a.id)
+        #expect(try await PlaceStore(fileURL: file).loadSaved() == [a.with(timeZone: zone), b])
     }
 
-    @Test("the cached fix keeps only the latest and its timestamp")
+    @Test("the cached fix keeps only the latest, with its timestamp, alongside saved places")
     func cachedFix() async throws {
-        let repo = try makeRepository()
-        #expect(try await repo.loadFix() == nil)
-        let first = CachedFix(coordinate: Coordinate(latitude: 1, longitude: 1)!, cachedAt: Date(timeIntervalSince1970: 1_000))
-        let second = CachedFix(coordinate: Coordinate(latitude: 2, longitude: 2)!, cachedAt: Date(timeIntervalSince1970: 2_000))
-        try await repo.saveFix(first)
-        try await repo.saveFix(second)
-        #expect(try await repo.loadFix() == second)
+        let file = freshFile()
+        let store = PlaceStore(fileURL: file)
+        let a = try place("A", 1, 1)
+        try await store.add(a)
+        try await store.saveFix(try fix(1, at: 1_000))
+        try await store.saveFix(try fix(2, at: 2_000))
+        let reopened = PlaceStore(fileURL: file)
+        #expect(try await reopened.loadFix() == (try fix(2, at: 2_000)))
+        #expect(try await reopened.loadSaved() == [a])
+    }
+
+    @Test("an unreadable file counts as empty, and the next write replaces it")
+    func corruptFileIsReplaced() async throws {
+        let file = freshFile()
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("not json".utf8).write(to: file)
+        let store = PlaceStore(fileURL: file)
+        #expect(try await store.loadSaved().isEmpty)
+        let a = try place("A", 1, 1)
+        try await store.add(a)
+        #expect(try await PlaceStore(fileURL: file).loadSaved() == [a])
     }
 }
 
-// MARK: - SavedLocation Tests
-@Suite("SavedLocation Tests")
-struct SavedLocationTests {
-    
-    @Test("SavedLocation creation")
-    func savedLocationCreation() {
-        let coordinate = CLLocationCoordinate2D(latitude: 34.0522, longitude: -118.2437) // Los Angeles
-        let location = SavedLocation(name: "Los Angeles", coordinate: coordinate, isCurrentLocation: false)
-        
-        #expect(location.name == "Los Angeles")
-        #expect(location.latitude == coordinate.latitude)
-        #expect(location.longitude == coordinate.longitude)
-        #expect(location.isCurrentLocation == false)
-        #expect(location.coordinate.latitude == coordinate.latitude)
-        #expect(location.coordinate.longitude == coordinate.longitude)
-    }
-    
-    @Test("SavedLocation current location flag")
-    func savedLocationCurrentLocationFlag() {
-        let coordinate = CLLocationCoordinate2D(latitude: 35.6762, longitude: 139.6503) // Tokyo
-        let currentLocation = SavedLocation(name: "Current Location", coordinate: coordinate, isCurrentLocation: true)
-        let savedLocation = SavedLocation(name: "Tokyo", coordinate: coordinate, isCurrentLocation: false)
-        
-        #expect(currentLocation.isCurrentLocation == true)
-        #expect(savedLocation.isCurrentLocation == false)
-    }
-    
-    @Test("SavedLocation equality")
-    func savedLocationEquality() {
-        let coordinate = CLLocationCoordinate2D(latitude: 48.8566, longitude: 2.3522) // Paris
-        let location1 = SavedLocation(name: "Paris", coordinate: coordinate)
-        let location2 = SavedLocation(name: "Paris", coordinate: coordinate)
-        
-        // Different instances should have different IDs and not be equal
-        #expect(location1 != location2)
-        #expect(location1.id != location2.id)
-        
-        // Same instance should be equal to itself
-        #expect(location1 == location1)
-    }
-    
-    @Test("SavedLocation SwiftData persistence")
-    @MainActor
-    func savedLocationSwiftDataPersistence() throws {
-        let container = try ModelContainer(for: SavedLocation.self, CachedLocation.self, 
-                                         configurations: ModelConfiguration(isStoredInMemoryOnly: true))
-        let context = container.mainContext
-        
-        let coordinate = CLLocationCoordinate2D(latitude: 55.7558, longitude: 37.6176) // Moscow
-        let originalLocation = SavedLocation(name: "Moscow", coordinate: coordinate, isCurrentLocation: true)
-        
-        // Save to SwiftData
-        context.insert(originalLocation)
-        try context.save()
-        
-        // Fetch from SwiftData
-        let descriptor = FetchDescriptor<SavedLocation>()
-        let savedLocations = try context.fetch(descriptor)
-        
-        #expect(savedLocations.count == 1)
-        let retrievedLocation = savedLocations.first!
-        #expect(retrievedLocation.name == "Moscow")
-        #expect(retrievedLocation.latitude == 55.7558)
-        #expect(retrievedLocation.longitude == 37.6176)
-        #expect(retrievedLocation.isCurrentLocation == true)
+@Suite("PlacesDocument parsing")
+struct PlacesDocumentTests {
+    @Test("rows with invalid coordinates are dropped at the boundary")
+    func invalidRowsDropped() throws {
+        let good = PlacesDocument.StoredPlace(id: UUID(), name: "Good", latitude: 10, longitude: 10,
+                                              timeZoneIdentifier: "Nowhere/Unknown")
+        let bad = PlacesDocument.StoredPlace(id: UUID(), name: "Bad", latitude: 200, longitude: 0,
+                                             timeZoneIdentifier: nil)
+        let document = PlacesDocument(places: [good, bad], cachedFix: .init(latitude: -100, longitude: 0, cachedAt: .now))
+        let places = document.savedPlaces
+        #expect(places.map(\.name) == ["Good"])
+        #expect(places.first?.timeZone == nil)
+        #expect(document.fix == nil)
     }
 }
 
@@ -191,17 +180,6 @@ struct WeatherDataModelTests {
         
         #expect(hourlyForecast1 == hourlyForecast2)
         #expect(hourlyForecast1.hashValue == hourlyForecast2.hashValue)
-    }
-}
-
-// MARK: - Helper Classes for Testing
-private struct MockCachedLocation {
-    let timestamp: Date
-    
-    var isStale: Bool {
-        // Same logic as CachedLocation
-        let cacheExpiration: TimeInterval = 60 * 60 * 24 // 24 hours
-        return abs(timestamp.timeIntervalSinceNow) > cacheExpiration
     }
 }
 
@@ -303,5 +281,66 @@ struct DisplayMappingTests {
         let rows = try viewData().dailyForecasts(now: now, calendar: gmt)
         #expect(rows.filter { $0.precipitationChanceToday != nil }.count == 1)
         #expect(rows.first?.precipitationChanceToday != nil)
+    }
+}
+
+// MARK: - Icon and starfield animation
+@Suite("Animation as a function of time")
+struct AnimationTests {
+    private let times = stride(from: 0.0, through: 30.0, by: 0.05).map { 800_000_000 + $0 }
+
+    @Test("symbols map to their motion", arguments: [
+        ("sun.max.fill", IconMotion.spin), ("cloud.rain.fill", .rain), ("cloud.drizzle.fill", .rain),
+        ("cloud.heavyrain.fill", .rain), ("snow", .snow), ("wind.snow", .snow), ("cloud.fill", .pulse),
+    ])
+    func motion(symbol: String, expected: IconMotion) {
+        #expect(IconMotion(symbolName: symbol) == expected)
+    }
+
+    @Test("the same moment always gives the same frame")
+    func deterministic() {
+        let t = 812_345_678.9
+        #expect(IconAnimation.rainDrop(3, at: t, iconSize: 70, fallHeight: 60)
+            == IconAnimation.rainDrop(3, at: t, iconSize: 70, fallHeight: 60))
+        #expect(IconAnimation.snowFlake(3, at: t, iconSize: 70, fallHeight: 60)
+            == IconAnimation.snowFlake(3, at: t, iconSize: 70, fallHeight: 60))
+        #expect(Starfield.star(3, at: t, in: CGSize(width: 300, height: 500))
+            == Starfield.star(3, at: t, in: CGSize(width: 300, height: 500)))
+    }
+
+    @Test("rain drops stay in the fall area, fade within 0...1, and keep falling over time")
+    func rainBounds() {
+        for index in 0..<7 {
+            let frames = times.map { IconAnimation.rainDrop(index, at: $0, iconSize: 70, fallHeight: 60) }
+            #expect(frames.allSatisfy { (-5...60).contains($0.y) && (0...1).contains($0.opacity) })
+            #expect(frames.contains { $0.opacity > 0.5 })
+            #expect(frames.contains { $0.opacity == 0 })
+        }
+    }
+
+    @Test("snowflakes stay in the fall area with opacity within 0...1")
+    func snowBounds() {
+        for index in 0..<10 {
+            let frames = times.map { IconAnimation.snowFlake(index, at: $0, iconSize: 70, fallHeight: 60) }
+            #expect(frames.allSatisfy { (-15...60).contains($0.y) && (0...1).contains($0.opacity) })
+            #expect(frames.contains { $0.opacity > 0.5 })
+        }
+    }
+
+    @Test("the pulse and spin stay in range")
+    func pulseAndSpin() {
+        #expect(times.allSatisfy { (0...1).contains(IconAnimation.pulse(at: $0)) })
+        #expect(times.allSatisfy { (0..<360).contains(IconAnimation.spinAngle(at: $0).degrees) })
+    }
+
+    @Test("stars stay visible-or-faded, never negative, as they fly out")
+    func stars() {
+        let size = CGSize(width: 300, height: 500)
+        for index in 0..<Starfield.starCount {
+            #expect(times.prefix(50).allSatisfy {
+                let star = Starfield.star(index, at: $0, in: size)
+                return (0...1).contains(star.opacity) && star.diameter > 0
+            })
+        }
     }
 }

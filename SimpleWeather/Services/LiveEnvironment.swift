@@ -1,5 +1,4 @@
 import Foundation
-import SwiftData
 import WeatherCore
 import WeatherLive
 
@@ -10,8 +9,7 @@ struct LiveDependencies {
     /// CoreLocation events; the Store consumes them for its lifetime.
     let locationEvents: AsyncStream<AppFeature.Action>
 
-    init(container: ModelContainer) {
-        let repository = PlaceRepository(modelContainer: container)
+    init(store: PlaceStore = PlaceStore(fileURL: PlaceStore.defaultFileURL)) {
         let location = LocationClient()
         let now: @Sendable () -> Date = { Date() }
 
@@ -21,15 +19,15 @@ struct LiveDependencies {
                 now: now,
                 requestAuthorization: { await location.requestAuthorization() },
                 requestFix: { await location.requestFix() },
-                loadCachedFix: { try? await repository.loadFix() },
-                saveFix: { try? await repository.saveFix($0) },
+                loadCachedFix: { try? await store.loadFix() },
+                saveFix: { try? await store.saveFix($0) },
                 sleep: { try await Task.sleep(for: $0) }
             ),
             places: PlacesEnvironment(
-                loadSavedPlaces: { try await repository.loadSaved() },
-                savePlace: { try await repository.add($0) },
-                deletePlaces: { try await repository.remove($0) },
-                saveTimeZone: { try await repository.setTimeZone($1, for: $0) },
+                loadSavedPlaces: { try await store.loadSaved() },
+                savePlace: { try await store.add($0) },
+                deletePlaces: { try await store.remove($0) },
+                saveTimeZone: { try await store.setTimeZone($1, for: $0) },
                 reverseGeocode: { await WeatherLive.reverseGeocode($0) }
             ),
             search: SearchEnvironment(search: SearchEnvironment.mapKit())

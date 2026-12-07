@@ -49,7 +49,8 @@ struct WeatherContentView: View {
             }
         }
         .refreshable {
-            await store.send(.refreshRequested(at: Date()))
+            // Waits for the forecast only, not the location request's timeout.
+            await store.dispatch(.refreshRequested(at: Date()), until: { !$0.isLoadingSelectedWeather })
         }
         .toolbar {
             if !showingAbout {
@@ -101,9 +102,7 @@ struct WeatherContentView: View {
                 .foregroundColor(.secondary)
             
             Button("Retry") {
-                Task {
-                    await store.send(.refreshRequested(at: Date()))
-                }
+                store.dispatch(.refreshRequested(at: Date()))
             }
             .buttonStyle(.borderedProminent)
         }
@@ -167,9 +166,7 @@ struct WeatherContentView: View {
                 HStack {
                     Spacer()
                     Button("Refresh Weather") {
-                        Task {
-                            await store.send(.refreshRequested(at: Date()))
-                        }
+                        store.dispatch(.refreshRequested(at: Date()))
                     }
                     .buttonStyle(.bordered)
                     Spacer()
