@@ -344,3 +344,17 @@ struct AnimationTests {
         }
     }
 }
+
+// MARK: - Dashboard Columns Tests
+@Suite("Dashboard columns")
+struct DashboardColumnsTests {
+    @Test("narrow panes use one column", arguments: [0, 320, 402, 507, 699.5])
+    func oneColumn(width: Double) {
+        #expect(DashboardColumns(width: width) == .one)
+    }
+
+    @Test("wide panes use two columns", arguments: [700, 834, 1032, 1366])
+    func twoColumns(width: Double) {
+        #expect(DashboardColumns(width: width) == .two)
+    }
+}

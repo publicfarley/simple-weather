@@ -1,11 +1,32 @@
 import SwiftUI
 import WeatherCore
 
-/// The Locations sheet: one card per place, "My Location" first, then saved places.
-/// Every card is tappable; the selected one carries a checkmark.
+/// The Locations sheet used in compact widths: the card list plus a Done button.
 struct LocationListView: View {
-    @Environment(Store<AppFeature>.self) private var store
     @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            LocationCardsList(onChoose: { dismiss() })
+                .navigationTitle("Locations")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button("Done") { dismiss() }
+                    }
+                }
+        }
+    }
+}
+
+/// One card per place, "My Location" first, then saved places. Every card is tappable;
+/// the selected one carries a checkmark. Shown in the compact Locations sheet and as the
+/// sidebar of the regular-width split view, so it only reports a choice through `onChoose`
+/// rather than dismissing anything itself.
+struct LocationCardsList: View {
+    let onChoose: () -> Void
+
+    @Environment(Store<AppFeature>.self) private var store
     @Environment(\.openURL) private var openURL
     @State private var showingAddLocation = false
 
@@ -13,49 +34,49 @@ struct LocationListView: View {
     private var location: LocationFeature.State { store.state.location }
 
     var body: some View {
-        NavigationStack {
-            TimelineView(.everyMinute) { context in
-                List {
-                    Section {
-                        currentCard(now: context.date)
-                        ForEach(places.saved) { place in
-                            Button {
-                                store.dispatch(.selected(place.id, at: Date()))
-                                dismiss()
-                            } label: {
-                                LocationCard(model: model(for: place, now: context.date), now: context.date)
-                            }
-                            .cardRow()
+        TimelineView(.everyMinute) { context in
+            List {
+                Section {
+                    currentCard(now: context.date)
+                    ForEach(places.saved) { place in
+                        Button {
+                            store.dispatch(.selected(place.id, at: Date()))
+                            onChoose()
+                        } label: {
+                            LocationCard(model: model(for: place, now: context.date), now: context.date)
                         }
-                        .onDelete { store.dispatch(.places(.remove(at: $0))) }
+                        .cardRow()
+                        // Pointer and keyboard users have no swipe; offer removal here too.
+                        .contextMenu {
+                            Button("Remove", systemImage: "trash", role: .destructive) {
+                                remove(place)
+                            }
+                        }
                     }
-                }
-                // Pinned below the list so it stays visible however many places there are.
-                .safeAreaInset(edge: .bottom) {
-                    if !places.saved.isEmpty {
-                        Text("Swipe left on a place to remove it.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 12)
-                            .background(Color(.systemGroupedBackground))
-                    }
+                    .onDelete { store.dispatch(.places(.remove(at: $0))) }
                 }
             }
-            .navigationTitle("Locations")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button("Done") { dismiss() }
+            // Pinned below the list so it stays visible however many places there are.
+            .safeAreaInset(edge: .bottom) {
+                if !places.saved.isEmpty {
+                    Text("Swipe left on a place to remove it.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(Color(.systemGroupedBackground))
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showingAddLocation = true
-                    } label: {
-                        Image(systemName: "plus")
-                            .accessibilityLabel("Add a Place")
-                    }
+            }
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    showingAddLocation = true
+                } label: {
+                    Image(systemName: "plus")
+                        .accessibilityLabel("Add a Place")
                 }
+                .keyboardShortcut("n", modifiers: .command)
             }
         }
         .sheet(isPresented: $showingAddLocation) {
@@ -64,6 +85,11 @@ struct LocationListView: View {
         .onAppear { store.dispatch(.locationsOpened(at: Date())) }
         // A place added from search gets its card summary straight away.
         .onChange(of: places.saved) { store.dispatch(.locationsOpened(at: Date())) }
+    }
+
+    private func remove(_ place: Place) {
+        guard let index = places.saved.firstIndex(where: { $0.id == place.id }) else { return }
+        store.dispatch(.places(.remove(at: IndexSet(integer: index))))
     }
 
     private func model(for place: Place, now: Date) -> LocationCardModel {
@@ -76,7 +102,7 @@ struct LocationListView: View {
         if let current = places.current {
             Button {
                 store.dispatch(.useCurrentLocationTapped(at: Date()))
-                dismiss()
+                onChoose()
             } label: {
                 LocationCard(model: model(for: current, now: now), now: now)
             }

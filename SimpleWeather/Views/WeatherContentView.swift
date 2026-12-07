@@ -5,8 +5,10 @@ struct WeatherContentView: View {
     @Binding var showingAbout: Bool
 
     @Environment(Store<AppFeature>.self) private var store
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var animateCurrentWeather = false
     @State private var animateHourlyWeather = false
+    @State private var dashboardColumns = DashboardColumns.one
 
     private var screen: ScreenState {
         ScreenState.render(app: store.state, now: Date(), calendar: .current)
@@ -134,34 +136,46 @@ struct WeatherContentView: View {
         let current = CurrentWeather(data)
         let forecast = data.dailyForecasts(now: Date(), calendar: .current)
         let hourlyForecast = data.hourlyForecasts
+        let isTwoColumn = dashboardColumns == .two
+        let columns = isTwoColumn
+            ? AnyLayout(HStackLayout(alignment: .top, spacing: 20))
+            : AnyLayout(VStackLayout(alignment: .leading, spacing: 20))
         return ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                CurrentWeatherView(
-                    currentWeather: current,
-                    locationName: store.state.places.selected?.name ?? ""
-                )
-                .opacity(animateCurrentWeather ? 1.0 : 0.0)
-                .offset(y: animateCurrentWeather ? 0 : 30)
-                .scaleEffect(animateCurrentWeather ? 1.0 : 0.95)
-                .animation(.spring(response: 0.8, dampingFraction: 0.8).delay(0.2), value: animateCurrentWeather)
-                
-                if !hourlyForecast.isEmpty {
-                    HourlyWeatherView(hourlyForecasts: hourlyForecast)
-                        .opacity(animateHourlyWeather ? 1.0 : 0.0)
-                        .offset(y: animateHourlyWeather ? 0 : 30)
-                        .scaleEffect(animateHourlyWeather ? 1.0 : 0.95)
-                        .animation(.spring(response: 0.8, dampingFraction: 0.8).delay(0.4), value: animateHourlyWeather)
+                columns {
+                    VStack(alignment: .leading, spacing: 20) {
+                        CurrentWeatherView(
+                            currentWeather: current,
+                            locationName: store.state.places.selected?.name ?? ""
+                        )
+                        .opacity(animateCurrentWeather ? 1.0 : 0.0)
+                        .offset(y: animateCurrentWeather ? 0 : 30)
+                        .scaleEffect(animateCurrentWeather ? 1.0 : 0.95)
+                        .animation(.spring(response: 0.8, dampingFraction: 0.8).delay(0.2), value: animateCurrentWeather)
+
+                        if !hourlyForecast.isEmpty {
+                            HourlyWeatherView(hourlyForecasts: hourlyForecast)
+                                .opacity(animateHourlyWeather ? 1.0 : 0.0)
+                                .offset(y: animateHourlyWeather ? 0 : 30)
+                                .scaleEffect(animateHourlyWeather ? 1.0 : 0.95)
+                                .animation(.spring(response: 0.8, dampingFraction: 0.8).delay(0.4), value: animateHourlyWeather)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    Group {
+                        if !forecast.isEmpty {
+                            ForecastView(dailyForecasts: forecast)
+                                .padding(.top, isTwoColumn ? 0 : nil)
+                        } else {
+                            Text("Forecast data is currently unavailable.")
+                                .foregroundColor(.secondary)
+                                .padding()
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                
-                if !forecast.isEmpty {
-                    ForecastView(dailyForecasts: forecast)
-                        .padding(.top)
-                } else {
-                    Text("Forecast data is currently unavailable.")
-                        .foregroundColor(.secondary)
-                        .padding()
-                }
-                
+
                 // Refresh button
                 HStack {
                     Spacer()
@@ -169,11 +183,35 @@ struct WeatherContentView: View {
                         store.dispatch(.refreshRequested(at: Date()))
                     }
                     .buttonStyle(.bordered)
+                    .keyboardShortcut("r", modifiers: .command)
                     Spacer()
                 }
                 .padding(.vertical, 10)
             }
+            // Compact keeps its edge-to-edge cards; the split view's detail pane gets margins.
+            .padding(.horizontal, horizontalSizeClass == .regular ? 20 : 0)
+            // Keeps rows readable when a large window gives the pane its full width.
+            .frame(maxWidth: DashboardColumns.maxContentWidth)
+            .frame(maxWidth: .infinity)
         }
+        .onGeometryChange(for: DashboardColumns.self) { proxy in
+            DashboardColumns(width: proxy.size.width)
+        } action: { dashboardColumns = $0 }
+    }
+}
+
+/// How many columns the forecast dashboard uses for the width it is given. Decided from the
+/// pane's actual width, not the device, so iPad split screen and Stage Manager windows
+/// get one column when narrow.
+enum DashboardColumns: Equatable {
+    case one, two
+
+    /// Two columns each need room for the current conditions card and the daily rows.
+    static let twoColumnMinimumWidth: CGFloat = 700
+    static let maxContentWidth: CGFloat = 1100
+
+    init(width: CGFloat) {
+        self = width >= Self.twoColumnMinimumWidth ? .two : .one
     }
 }
 

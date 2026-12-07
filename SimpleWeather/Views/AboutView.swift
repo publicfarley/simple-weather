@@ -119,6 +119,9 @@ struct AboutView: View {
                 .background(Color.black.opacity(0.7))
                 .cornerRadius(15)
                 .padding()
+                // Readable line length in wide iPad windows.
+                .frame(maxWidth: 640)
+                .frame(maxWidth: .infinity)
                 .scaleEffect(animateContent ? 1.0 : 0.9)
                 .opacity(animateContent ? 1.0 : 0.0)
                 .animation(.easeInOut(duration: 0.5), value: animateContent)
