@@ -19,19 +19,11 @@
 			remoteGlobalIDString = B4D348102DE5682700C97B9B;
 			remoteInfo = SimpleWeather;
 		};
-		B4D348292DE5682800C97B9B /* PBXContainerItemProxy */ = {
-			isa = PBXContainerItemProxy;
-			containerPortal = B4D348092DE5682700C97B9B /* Project object */;
-			proxyType = 1;
-			remoteGlobalIDString = B4D348102DE5682700C97B9B;
-			remoteInfo = SimpleWeather;
-		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
 		B4D348112DE5682700C97B9B /* SimpleWeather.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = SimpleWeather.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B4D3481E2DE5682800C97B9B /* SimpleWeatherTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SimpleWeatherTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		B4D348282DE5682800C97B9B /* SimpleWeatherUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SimpleWeatherUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -77,13 +69,6 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		B4D348252DE5682800C97B9B /* Frameworks */ = {
-			isa = PBXFrameworksBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -101,7 +86,6 @@
 			children = (
 				B4D348112DE5682700C97B9B /* SimpleWeather.app */,
 				B4D3481E2DE5682800C97B9B /* SimpleWeatherTests.xctest */,
-				B4D348282DE5682800C97B9B /* SimpleWeatherUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -156,26 +140,6 @@
 			productReference = B4D3481E2DE5682800C97B9B /* SimpleWeatherTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
-		B4D348272DE5682800C97B9B /* SimpleWeatherUITests */ = {
-			isa = PBXNativeTarget;
-			buildConfigurationList = B4D348382DE5682800C97B9B /* Build configuration list for PBXNativeTarget "SimpleWeatherUITests" */;
-			buildPhases = (
-				B4D348242DE5682800C97B9B /* Sources */,
-				B4D348252DE5682800C97B9B /* Frameworks */,
-				B4D348262DE5682800C97B9B /* Resources */,
-			);
-			buildRules = (
-			);
-			dependencies = (
-				B4D3482A2DE5682800C97B9B /* PBXTargetDependency */,
-			);
-			name = SimpleWeatherUITests;
-			packageProductDependencies = (
-			);
-			productName = SimpleWeatherUITests;
-			productReference = B4D348282DE5682800C97B9B /* SimpleWeatherUITests.xctest */;
-			productType = "com.apple.product-type.bundle.ui-testing";
-		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -192,9 +156,6 @@
 					B4D3481D2DE5682800C97B9B = {
 						CreatedOnToolsVersion = 16.3;
 						TestTargetID = B4D348102DE5682700C97B9B;
-					};
-					B4D348272DE5682800C97B9B = {
-						CreatedOnToolsVersion = 16.3;
 					};
 				};
 			};
@@ -217,7 +178,6 @@
 			targets = (
 				B4D348102DE5682700C97B9B /* SimpleWeather */,
 				B4D3481D2DE5682800C97B9B /* SimpleWeatherTests */,
-				B4D348272DE5682800C97B9B /* SimpleWeatherUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -231,13 +191,6 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		B4D3481C2DE5682800C97B9B /* Resources */ = {
-			isa = PBXResourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		B4D348262DE5682800C97B9B /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -261,13 +214,6 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		B4D348242DE5682800C97B9B /* Sources */ = {
-			isa = PBXSourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -275,11 +221,6 @@
 			isa = PBXTargetDependency;
 			target = B4D348102DE5682700C97B9B /* SimpleWeather */;
 			targetProxy = B4D3481F2DE5682800C97B9B /* PBXContainerItemProxy */;
-		};
-		B4D3482A2DE5682800C97B9B /* PBXTargetDependency */ = {
-			isa = PBXTargetDependency;
-			target = B4D348102DE5682700C97B9B /* SimpleWeather */;
-			targetProxy = B4D348292DE5682800C97B9B /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -511,40 +452,6 @@
 			};
 			name = Release;
 		};
-		B4D348392DE5682800C97B9B /* Debug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = M8T74C3QWG;
-				GENERATE_INFOPLIST_FILE = YES;
-				MARKETING_VERSION = 2.0;
-				PRODUCT_BUNDLE_IDENTIFIER = functioncraft.SimpleWeatherUITests;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				PROVISIONING_PROFILE = "";
-				SWIFT_EMIT_LOC_STRINGS = NO;
-				SWIFT_VERSION = 6.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
-			};
-			name = Debug;
-		};
-		B4D3483A2DE5682800C97B9B /* Release */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = M8T74C3QWG;
-				GENERATE_INFOPLIST_FILE = YES;
-				MARKETING_VERSION = 2.0;
-				PRODUCT_BUNDLE_IDENTIFIER = functioncraft.SimpleWeatherUITests;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				PROVISIONING_PROFILE = "";
-				SWIFT_EMIT_LOC_STRINGS = NO;
-				SWIFT_VERSION = 6.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
-			};
-			name = Release;
-		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -571,15 +478,6 @@
 			buildConfigurations = (
 				B4D348362DE5682800C97B9B /* Debug */,
 				B4D348372DE5682800C97B9B /* Release */,
-			);
-			defaultConfigurationIsVisible = 0;
-			defaultConfigurationName = Release;
-		};
-		B4D348382DE5682800C97B9B /* Build configuration list for PBXNativeTarget "SimpleWeatherUITests" */ = {
-			isa = XCConfigurationList;
-			buildConfigurations = (
-				B4D348392DE5682800C97B9B /* Debug */,
-				B4D3483A2DE5682800C97B9B /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
