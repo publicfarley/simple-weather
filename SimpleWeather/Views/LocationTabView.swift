@@ -55,6 +55,7 @@ struct LocationTabView: View {
         }
         .sheet(isPresented: $showingLocationList) {
             LocationListView()
+                .environment(store)
         }
     }
 

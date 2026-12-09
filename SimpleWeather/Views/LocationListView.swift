@@ -80,7 +80,10 @@ struct LocationCardsList: View {
             }
         }
         .sheet(isPresented: $showingAddLocation) {
+            // Passed explicitly: on Mac, a sheet from the split view sidebar doesn't
+            // inherit it, and reading the missing store traps.
             LocationSearchView()
+                .environment(store)
         }
         .onAppear { store.dispatch(.locationsOpened(at: Date())) }
         // A place added from search gets its card summary straight away.
