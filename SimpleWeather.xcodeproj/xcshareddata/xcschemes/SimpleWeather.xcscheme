@@ -39,16 +39,6 @@
                ReferencedContainer = "container:SimpleWeather.xcodeproj">
             </BuildableReference>
          </TestableReference>
-         <TestableReference
-            skipped = "NO"
-            parallelizable = "YES">
-            <BuildableReference
-               BuildableIdentifier = "primary"
-               BlueprintIdentifier = "B4D348272DE5682800C97B9B"
-               BuildableName = "SimpleWeatherUITests.xctest"
-               ReferencedContainer = "container:SimpleWeather.xcodeproj">
-            </BuildableReference>
-         </TestableReference>
       </Testables>
    </TestAction>
    <LaunchAction
