@@ -25,6 +25,7 @@ final class BackgroundRenderer {
     private let landPipeline: any MTLRenderPipelineState
     private let scenePipeline: any MTLRenderPipelineState
     private let finishPipeline: any MTLRenderPipelineState
+    private let firstCloudPipeline: any MTLRenderPipelineState
     private let cloudPipeline: any MTLRenderPipelineState
     private let noise: any MTLTexture
     private let sky: any MTLTexture
@@ -66,6 +67,7 @@ final class BackgroundRenderer {
         landPipeline = try pipeline("drawLand", .rgba16Float)
         scenePipeline = try pipeline("drawScene", .rgba16Float)
         finishPipeline = try pipeline("finish", Self.pixelFormat)
+        firstCloudPipeline = try pipeline("drawClouds", .rgba16Float, vertex: "cloudTiles")
         cloudPipeline = try pipeline("drawClouds", .rgba16Float, vertex: "cloudTiles", isBlended: true)
         sky = try device.texture(.rgba16Float, width: 96, height: 192, usage: [.renderTarget, .shaderRead])
         blankPlate = try PlateTextures(blankOn: device)
@@ -170,10 +172,12 @@ final class BackgroundRenderer {
     private func drawClouds(_ frame: CloudSchedule.Frame, pictures: Pictures, uniforms: SceneUniforms, commands: any MTLCommandBuffer) throws {
         let picture = pictures.clouds[frame.target]
         let encoder = try encoder(into: picture, keepingContents: true, uniforms: uniforms, textures: [noise, sky], commands: commands)
-        encoder.setRenderPipelineState(cloudPipeline)
         // A pass draws every eighth 16-pixel tile of each row.
         let tiles = (picture.width + 127) / 128 * ((picture.height + 15) / 16)
         for pass in frame.passes {
+            // The first round replaces. Blending would keep any NaN already there, even at full weight,
+            // and on a device new textures hold whatever the memory held before.
+            encoder.setRenderPipelineState(pass.weight < 1 ? cloudPipeline : firstCloudPipeline)
             var cloud = CloudUniforms(drift: SIMD2(frame.targetDrift), size: SIMD2(Float(picture.width), Float(picture.height)),
                                       tile: UInt32(pass.tile), round: UInt32(pass.round))
             encoder.setVertexBytes(&cloud, length: MemoryLayout<CloudUniforms>.stride, index: 0)
