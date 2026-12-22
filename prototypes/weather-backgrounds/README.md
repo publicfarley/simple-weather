@@ -9,8 +9,10 @@ from a CDN.
 ## Decisions
 
 - **Look:** a procedural sky with raymarched clouds, plus rain on glass for wet conditions. No photos.
-- **Region:** each place has its own weather and sun height. Per-place scenery (coast, mountains,
-  city) comes later; `biome()` in the scene shader and `biome` in the scene values are its slot.
+- **Region:** each place has its own weather, sun height and scenery: coast, mountains, desert,
+  city or prairie. The scenery is generic, not a picture of the real place.
+- **Cards:** translucent, with white text in light and dark mode. Each card starts at the chosen
+  tint and darkens only as far as its text needs (`guardCards`, aiming for 4.5:1 contrast).
 - **Engine:** Three.js for the prototype only. The app uses Metal, so it keeps to system frameworks.
 - **Prominence:** subtle, behind the cards. The Calm slider sets how far it recedes.
 
@@ -24,7 +26,8 @@ value. The shaders read only that value and the clock.
 | Noise: tiling 3D texture | 128³ | Once |
 | Sky: atmospheric scattering | 96 × 192 | When the sun or haze changes |
 | Clouds: raymarched, averaged over frames | Half resolution | Every frame |
-| Scene: sky, clouds, stars, fog, rain, snow, lightning | Full | Every frame |
+| Land: terrain, skyline, trees, grass | Full | 16 frames after the light or weather changes, then cached |
+| Scene: sky, clouds, stars, sea, fog, rain, snow, lightning | Full | Every frame |
 | Finish: glass drops, calm, tone mapping | Full | Every frame |
 
 Rendering is capped at 30 fps, and Reduce Motion shows a still. Lightning is a soft pulse, at most
@@ -35,6 +38,13 @@ once every 7 seconds.
 Any state value can go in the hash, for example
 `index.html#condition=storm&place=sydney&hour=19&darkMode=0`. Add `still=1` for one converged
 frame and `bare=1` to hide the panel.
+
+## Choosing scenery for any place
+
+The prototype hard-codes scenery for its sample places. The app needs a rule for any coordinate.
+Suggested: a small bundled grid of land cover and elevation, looked up by a pure function in
+`WeatherCore`, with prairie or sky only as the fallback. It works offline and is easy to test. This is not
+decided yet.
 
 ## Porting to the app
 
