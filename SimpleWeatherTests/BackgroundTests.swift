@@ -21,7 +21,8 @@ struct ColorGrid: Equatable {
 
     /// References are prototype stills shrunk to one pixel a cell. To capture one again, open
     /// `index.html#still=1&bare=1&cards=0&wide=1&place=banff&hour=15&condition=partly` at 402 x 874 points
-    /// and 2x, save the canvas, and scale it to 8 x 16 by area averaging.
+    /// and 2x, save the canvas, and scale it to 8 x 16 by area averaging. Rain needs
+    /// 67 x 92, or its drops average away.
     init(reference name: String) throws {
         let url = try #require(Bundle(for: BundleToken.self).url(forResource: "reference-\(name)", withExtension: "png"))
         let source = try #require(CGImageSourceCreateWithURL(url as CFURL, nil))
@@ -39,9 +40,10 @@ struct ColorGrid: Equatable {
 
     init(_ picture: Picture, columns: Int, rows: Int) {
         var sums = [Double](repeating: 0, count: columns * rows * 3), counts = [Double](repeating: 0, count: columns * rows)
-        // Every other pixel is plenty for an average.
-        for row in stride(from: 0, to: picture.height, by: 2) {
-            for column in stride(from: 0, to: picture.width, by: 2) {
+        // Every other pixel is plenty for the average of a large cell.
+        let step = picture.width / columns < 50 ? 1 : 2
+        for row in stride(from: 0, to: picture.height, by: step) {
+            for column in stride(from: 0, to: picture.width, by: step) {
                 let cell = row * rows / picture.height * columns + column * columns / picture.width
                 let start = (row * picture.width + column) * 4
                 for channel in 0 ..< 3 { sums[cell * 3 + channel] += Double(picture.bgra[start + 2 - channel]) }
@@ -97,7 +99,10 @@ struct StillCase: Sendable, CustomTestStringConvertible {
         StillCase(name: "overcast", biome: .mountains, latitude: 51.18, weather: .overcast),
         StillCase(name: "desert", biome: .desert, latitude: 25.20, hour: 17.8),
         StillCase(name: "clear", biome: .desert, latitude: 25.20, weather: .clear),
-        StillCase(name: "fog", biome: .prairie, latitude: 52.13, weather: .fog)
+        StillCase(name: "fog", biome: .prairie, latitude: 52.13, weather: .fog),
+        StillCase(name: "rain", biome: .mountains, latitude: 51.18, weather: .rain),
+        StillCase(name: "heavyRain", biome: .prairie, latitude: 52.13, weather: .heavyRain),
+        StillCase(name: "thunderstorm", biome: .prairie, latitude: 52.13, hour: 23, weather: .thunderstorm)
     ]
 }
 
@@ -105,12 +110,18 @@ struct StillCase: Sendable, CustomTestStringConvertible {
 @MainActor
 struct BackgroundRendererTests {
     private func still(_ scene: StillCase, with renderer: BackgroundRenderer) async throws -> Picture {
+        try await picture(scene, with: renderer) {
+            try renderer.drawStill(scene.values, clock: SceneClock(), style: BackgroundStyle(isDark: scene.isDark), into: $0)
+        }
+    }
+
+    private func picture(_ scene: StillCase, with renderer: BackgroundRenderer, draw: (any MTLTexture) throws -> Void) async throws -> Picture {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: BackgroundRenderer.pixelFormat, width: scene.width,
                                                                   height: scene.height, mipmapped: false)
         descriptor.usage = .renderTarget
         descriptor.storageMode = .shared
         let target = try #require(renderer.device.makeTexture(descriptor: descriptor))
-        try renderer.drawStill(scene.values, clock: SceneClock(), style: BackgroundStyle(isDark: scene.isDark), into: target)
+        try draw(target)
         await renderer.finish()
         var pixels = [UInt8](repeating: 0, count: scene.width * scene.height * 4)
         pixels.withUnsafeMutableBytes { bytes in
@@ -155,6 +166,32 @@ struct BackgroundRendererTests {
             "no land": grid(.mountains, self.renderer(for: nil))
         ]
         for (name, grid) in wrong { #expect(grid.largestDifference(from: reference) > ColorGrid.tolerance * 2, "\(name)") }
+    }
+
+    @Test("the comparison would notice missing rain", arguments: ["rain", "heavyRain"])
+    func rainSensitivity(name: String) async throws {
+        var scene = try #require(StillCase.all.first { $0.name == name })
+        let reference = try ColorGrid(reference: name), weather = scene.weather
+        scene.weather = SceneWeather(cloudCover: weather.cloudCover, darkness: weather.darkness, fog: weather.fog, windSpeed: weather.windSpeed)
+        let dry = try await ColorGrid(still(scene, with: renderer(for: scene.biome)), columns: reference.columns, rows: reference.rows)
+        #expect(dry.largestDifference(from: reference) > ColorGrid.tolerance * 2)
+    }
+
+    @Test("lightning lights the moving view but never a still")
+    func lightning() async throws {
+        let storm = try #require(StillCase.all.first { $0.name == "thunderstorm" }), renderer = try await renderer(for: .prairie)
+        var clock = SceneClock()
+        while Lightning(time: clock.time, strength: 1).brightness < 0.5 { clock.advance(by: 0.05, windSpeed: 0) }
+        let style = BackgroundStyle(isDark: true)
+        func brightness(_ draw: (any MTLTexture) throws -> Void) async throws -> Double {
+            let grid = try await ColorGrid(picture(storm, with: renderer, draw: draw), columns: 1, rows: 1)
+            return grid.values.reduce(0, +) / 3
+        }
+        let still = try await brightness { try renderer.drawStill(storm.values, clock: clock, style: style, into: $0) }
+        let flash = try await brightness { try renderer.draw(storm.values, clock: clock, style: style, into: $0) }
+        let dark = try await brightness { try renderer.draw(storm.values, clock: SceneClock(), style: style, into: $0) }
+        #expect(flash > dark + 10)
+        #expect(abs(still - dark) < 2)
     }
 
     @Test("nothing is left over from the scene before")

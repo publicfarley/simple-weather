@@ -1,3 +1,5 @@
+import Foundation
+
 /// How far the live background has moved.
 public struct SceneClock: Equatable, Sendable {
     /// Kilometers of cloud drift for each meter per second of wind and second of time. Slower than
@@ -16,6 +18,28 @@ public struct SceneClock: Equatable, Sendable {
         let step = min(0.1, max(0, seconds))
         time += step
         drift += Self.driftRate * windSpeed * step
+    }
+}
+
+/// A flash of lightning: a soft double pulse, at most one strike every 7 seconds. It must never strobe.
+public struct Lightning: Equatable, Sendable {
+    private static let interval = 7.0
+
+    /// 0 when dark.
+    public let brightness: Double
+    /// Where it strikes on the screen, from the bottom left, 0...1.
+    public let position: SIMD2<Double>
+
+    /// `time` is the scene clock's; `strength` is how stormy the weather is, 0...1.
+    public init(time: Double, strength: Double) {
+        let slot = (time / Self.interval).rounded(.down)
+        // Looks random, but the same moment always gives the same strike.
+        let random = abs(sin(slot * 127.1) * 43758.5).truncatingRemainder(dividingBy: 1)
+        let age = time - slot * Self.interval - 1 - random * 4
+        position = SIMD2(0.15 + 0.7 * random, 0.5 + 0.4 * (random * 7.3).truncatingRemainder(dividingBy: 1))
+        brightness = (0 ... 1.4).contains(age)
+            ? strength * 1.6 * min(1, age / 0.06) * (exp(-age * 5) + 0.6 * exp(-pow((age - 0.42) / 0.12, 2)))
+            : 0
     }
 }
 
@@ -118,9 +142,9 @@ public struct CloudSchedule: Equatable, Sendable {
 }
 
 extension SceneValues {
-    /// Whether the renderer can draw this scene yet. Rain, snow, lightning and the sea are not ported.
+    /// Whether the renderer can draw this scene yet. Snow and the sea are not ported.
     public var isSupported: Bool {
-        weather.rain == 0 && weather.snow == 0 && weather.storm == 0 && biome != .coast && biome != .city
+        weather.snow == 0 && biome != .coast && biome != .city
     }
 
     /// Whether cloud pictures drawn for `previous` are wrong for this scene. Otherwise the next

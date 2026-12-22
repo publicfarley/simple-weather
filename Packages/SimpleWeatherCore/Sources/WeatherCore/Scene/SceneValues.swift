@@ -22,6 +22,8 @@ public struct SceneValues: Equatable, Sendable {
     public let exposure: Double
     public let weather: SceneWeather
     public let biome: Biome
+    /// How much water gathers on the glass in front of the scene. Light rain leaves it clear.
+    public var glass: Double { smoothstep(0.35, 1, weather.rain) }
 
     public init(weather: SceneWeather, latitude: Double, time: SolarTime, biome: Biome) {
         let elevation = Sun.elevation(latitude: latitude, at: time)

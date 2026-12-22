@@ -27,6 +27,7 @@ final class BackgroundRenderer {
     private let skyPipeline: any MTLRenderPipelineState
     private let landPipeline: any MTLRenderPipelineState
     private let scenePipeline: any MTLRenderPipelineState
+    private let mistPipeline: any MTLRenderPipelineState
     private let finishPipeline: any MTLRenderPipelineState
     private let firstCloudPipeline: any MTLRenderPipelineState
     private let cloudPipeline: any MTLRenderPipelineState
@@ -69,6 +70,7 @@ final class BackgroundRenderer {
         skyPipeline = try pipeline("drawSky", .rgba16Float)
         landPipeline = try pipeline("drawLand", .rgba16Float)
         scenePipeline = try pipeline("drawScene", .rgba16Float)
+        mistPipeline = try pipeline("drawMist", .rgba16Float)
         finishPipeline = try pipeline("finish", Self.pixelFormat)
         firstCloudPipeline = try pipeline("drawClouds", .rgba16Float, vertex: "cloudTiles")
         cloudPipeline = try pipeline("drawClouds", .rgba16Float, vertex: "cloudTiles", isBlended: true)
@@ -90,14 +92,14 @@ final class BackgroundRenderer {
     /// Draws one frame. Commits its work without waiting.
     func draw(_ values: SceneValues, clock: SceneClock, style: BackgroundStyle, into target: any MTLTexture,
               present drawable: (any MTLDrawable)? = nil) throws {
-        try draw(values, clock: clock, style: style, into: target, present: drawable, cloudFrames: 1)
+        try draw(values, clock: clock, style: style, into: target, present: drawable, isStill: false)
     }
 
     /// Draws a finished picture for when nothing should move.
     func drawStill(_ values: SceneValues, clock: SceneClock, style: BackgroundStyle, into target: any MTLTexture,
                    present drawable: (any MTLDrawable)? = nil) throws {
         restartClouds()
-        try draw(values, clock: clock, style: style, into: target, present: drawable, cloudFrames: CloudSchedule.firstPictureFrames)
+        try draw(values, clock: clock, style: style, into: target, present: drawable, isStill: true)
     }
 
     /// Waits until everything drawn so far is finished.
@@ -108,10 +110,12 @@ final class BackgroundRenderer {
     }
 
     private func draw(_ values: SceneValues, clock: SceneClock, style: BackgroundStyle, into target: any MTLTexture,
-                      present drawable: (any MTLDrawable)?, cloudFrames: Int) throws {
+                      present drawable: (any MTLDrawable)?, isStill: Bool) throws {
         let pictures = try pictures(width: target.width, height: target.height)
         let plateTextures = plate ?? blankPlate
         var uniforms = SceneUniforms(values, clock: clock, style: style, width: target.width, height: target.height, hasPlate: plate != nil)
+        // A still could otherwise freeze in mid-flash.
+        if !isStill { uniforms.show(Lightning(time: clock.time, strength: values.weather.storm)) }
 
         let skyKey = SkyKey(sun: values.sunDirection, night: values.night, fog: values.weather.fog, aspect: uniforms.aspect)
         if skyKey != drawnSky {
@@ -127,7 +131,7 @@ final class BackgroundRenderer {
         // A still needs many cloud passes. Each frame's worth is its own piece of work, so the GPU
         // can still draw the rest of the interface in between.
         var clouds = schedule.frame(drift: clock.drift, windSpeed: values.weather.windSpeed)
-        for index in 0 ..< cloudFrames {
+        for index in 0 ..< (isStill ? CloudSchedule.firstPictureFrames : 1) {
             if index > 0 { clouds = schedule.frame(drift: clock.drift, windSpeed: values.weather.windSpeed) }
             let frame = clouds
             try commit { try drawClouds(frame, pictures: pictures, uniforms: uniforms, commands: $0) }
@@ -140,7 +144,10 @@ final class BackgroundRenderer {
             guard let blit = commands.makeBlitCommandEncoder() else { throw BackgroundError.unavailable("blit encoder") }
             blit.generateMipmaps(for: pictures.scene)
             blit.endEncoding()
-            try render(finishPipeline, into: target, uniforms: uniforms, textures: [pictures.scene], commands: commands)
+            if values.glass > 0 {
+                try render(mistPipeline, into: pictures.mist, uniforms: uniforms, textures: [pictures.scene], commands: commands)
+            }
+            try render(finishPipeline, into: target, uniforms: uniforms, textures: [pictures.scene, pictures.mist], commands: commands)
             if let drawable { commands.present(drawable) }
         }
     }
@@ -235,6 +242,8 @@ private struct Pictures {
     let clouds: [any MTLTexture]
     let land: any MTLTexture
     let scene: any MTLTexture
+    /// The scene as seen through misted glass.
+    let mist: any MTLTexture
 
     init(width: Int, height: Int, device: any MTLDevice) throws {
         // A little wider than the screen, so a finished picture can slide.
@@ -245,6 +254,7 @@ private struct Pictures {
         }
         land = try device.texture(.rgba16Float, width: width, height: height, usage: [.renderTarget, .shaderRead])
         scene = try device.texture(.rgba16Float, width: width, height: height, usage: [.renderTarget, .shaderRead], isMipmapped: true)
+        mist = try device.texture(.rgba16Float, width: max(1, width / 4), height: max(1, height / 4), usage: [.renderTarget, .shaderRead])
     }
 }
 
@@ -295,8 +305,9 @@ private struct SceneUniforms {
     let sunDirection, moonDirection, lightDirection, lightColor, plateWeights: SIMD3<Float>
     var slideFrom = SIMD2<Float>.zero, slideTo = SIMD2<Float>.zero
     let drift, size: SIMD2<Float>
-    var cloudMix: Float = 0
-    let night, exposure, aspect, plateSide, hasPlate, cover, dark, fog, time, calm, dimming: Float
+    var flashPosition = SIMD2<Float>.zero
+    var cloudMix: Float = 0, flash: Float = 0
+    let night, exposure, aspect, plateSide, hasPlate, cover, dark, fog, rain, windSpeed, glass, time, calm, dimming: Float
 
     init(_ values: SceneValues, clock: SceneClock, style: BackgroundStyle, width: Int, height: Int, hasPlate: Bool) {
         sunDirection = SIMD3(values.sunDirection)
@@ -314,9 +325,17 @@ private struct SceneUniforms {
         cover = Float(values.weather.cloudCover)
         dark = Float(values.weather.darkness)
         fog = Float(values.weather.fog)
+        rain = Float(values.weather.rain)
+        windSpeed = Float(values.weather.windSpeed)
+        glass = Float(values.glass)
         time = Float(clock.time)
         calm = Float(BackgroundStyle.calm)
         dimming = style.isDark ? 0.72 : 1
+    }
+
+    mutating func show(_ lightning: Lightning) {
+        flash = Float(lightning.brightness)
+        flashPosition = SIMD2(lightning.position)
     }
 
     mutating func show(_ clouds: CloudSchedule.Frame) {

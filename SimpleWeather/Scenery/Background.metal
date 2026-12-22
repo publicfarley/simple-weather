@@ -1,7 +1,7 @@
 // The live weather background, ported from prototypes/weather-backgrounds/index.html.
 //
 // `uv` runs from the bottom left, as in the prototype. Textures store the top row first, so read them
-// through `at(uv)`. Rain, snow, lightning, glass and the sea are not ported yet.
+// through `at(uv)`. Snow and the sea are not ported yet.
 #include <metal_stdlib>
 using namespace metal;
 
@@ -18,8 +18,8 @@ constexpr sampler mirrored(filter::linear, mip_filter::linear, s_address::mirror
 /// Must match `SceneUniforms` in BackgroundRenderer.swift, field for field.
 struct Scene {
     float3 sunDirection, moonDirection, lightDirection, lightColor, plateWeights;
-    float2 slideFrom, slideTo, drift, size;
-    float cloudMix, night, exposure, aspect, plateSide, hasPlate, cover, dark, fog, time, calm, dimming;
+    float2 slideFrom, slideTo, drift, size, flashPosition;
+    float cloudMix, flash, night, exposure, aspect, plateSide, hasPlate, cover, dark, fog, rain, windSpeed, glass, time, calm, dimming;
 };
 
 /// Must match `CloudUniforms` in BackgroundRenderer.swift.
@@ -73,7 +73,7 @@ static float3 airColor(float x, constant Scene &scene, texture2d<float> skyMap) 
     return air * mix(1.0, .34, smoothstep(.55, 1.0, scene.cover) * (.45 + .55 * scene.dark));
 }
 
-static float hazePerKm(float fog) { return .028 + fog * fog * 1.7; }
+static float hazePerKm(constant Scene &scene) { return .028 + scene.fog * scene.fog * 1.7 + scene.rain * .07; }
 
 // MARK: - Noise, drawn once
 
@@ -311,6 +311,10 @@ fragment float4 drawLand(Fragment in [[stage_in]], constant Scene &scene [[buffe
     float sky = more.b / .9;
     sky *= sky;
 
+    // Rain darkens the ground and makes it shine.
+    albedo *= mix(1.0, .62, scene.rain * smoothstep(-.2, .5, n.y));
+    gloss = max(gloss, scene.rain * .30 * smoothstep(.55, .95, n.y));
+
     float open = 1 - .97 * smoothstep(.45, .92, scene.cover);
     float3 dome = mix(skyMap.sample(smooth, at(float2(.5, .85)), level(0)).rgb, airColor(.5, scene, skyMap),
                       mix(.45, 1.0, smoothstep(.4, .9, scene.cover)));
@@ -321,7 +325,7 @@ fragment float4 drawLand(Fragment in [[stage_in]], constant Scene &scene [[buffe
         * smoothstep(.0, .5, sky + .15);
     float3 color = albedo * (beam * sun + dome * sky + bounce);
 
-    if (gloss > .02) {      // glass mirrors the live sky
+    if (gloss > .02) {      // glass and wet ground mirror the live sky
         float3 r = reflect(d, n);
         float up = smoothstep(-.12, .06, r.y);
         r.y = abs(r.y) + .02;
@@ -340,7 +344,7 @@ fragment float4 drawLand(Fragment in [[stage_in]], constant Scene &scene [[buffe
     color += shape.w * shape.w * dusk * lamp * .55 / max(scene.exposure, .3) * 1.6;
 
     float3 air = airColor(in.uv.x, scene, skyMap) * mix(1.0, .66, smoothstep(.0, .16, d.y) * smoothstep(.5, .9, scene.cover));
-    return float4(mix(air, color, exp(-km * hazePerKm(scene.fog))), 1) * cover;
+    return float4(mix(air, color, exp(-km * hazePerKm(scene))), 1) * cover;
 }
 
 // MARK: - Scene
@@ -352,7 +356,21 @@ static float4 slid(texture2d<float> picture, float2 uv, float2 slide, float aspe
     return picture.sample(smooth, at(clamp((uv - .5) / OVERSCAN + .5, .001, .999)), level(0));
 }
 
-/// Sky, clouds, stars, moon, sun, fog and land. Linear HDR.
+/// One layer of falling rain.
+static float streaks(float2 uv, float scale, float speed, float amount, float seed, constant Scene &scene) {
+    float slant = -scene.windSpeed * .022;
+    float2 p = float2(uv.x * scene.aspect + uv.y * slant, uv.y) * float2(scale, scale * .055);
+    float column = floor(p.x), r = hash(float2(column, seed));
+    p.y += scene.time * speed * (.8 + .4 * r) + r * 31;
+    float3 h = hash3(float2(column, floor(p.y) + seed * 17));
+    if (h.x > amount) return 0;
+    float2 f = fract(p);
+    float length = mix(.25, .6, h.y), x = abs(f.x - mix(.25, .75, h.z));
+    float y = smoothstep(0.0, length * .7, f.y) * (1 - smoothstep(length * .75, length, f.y));
+    return (1 - smoothstep(0.0, .13, x)) * y * mix(.4, 1.0, h.y);
+}
+
+/// Sky, clouds, stars, moon, sun, lightning, fog, land and rain. Linear HDR.
 fragment float4 drawScene(Fragment in [[stage_in]], constant Scene &scene [[buffer(0)]], texture2d<float> skyMap [[texture(0)]],
                           texture2d<float> cloudsFrom [[texture(1)]], texture2d<float> cloudsTo [[texture(2)]],
                           texture2d<float> landMap [[texture(3)]], texture3d<float> noise [[texture(4)]]) {
@@ -378,6 +396,11 @@ fragment float4 drawScene(Fragment in [[stage_in]], constant Scene &scene [[buff
         * ((1 - smoothstep(.0095, .0125, angle)) * 3 + .10 * exp(-angle * 26));
     float3 color = sky * clouds.a + clouds.rgb;
 
+    // Lightning lights the cloud from inside; its structure comes from the cloud itself.
+    float2 away = (uv - scene.flashPosition) * float2(scene.aspect, .8);
+    color += scene.flash * float3(.62, .72, 1) * (1 - clouds.a) * (exp(-dot(away, away) * 9) + .10)
+        * (.25 + 2.2 * dot(clouds.rgb, float3(.33)) * scene.exposure) / scene.exposure;
+
     // Scattered light between here and the clouds.
     float3 air = airColor(uv.x, scene, skyMap);
     float wisps = noise.sample(tiling, float3(uv.x * scene.aspect * .32 + scene.drift.x * .22, uv.y * .5, scene.time * .006)).b;
@@ -385,9 +408,15 @@ fragment float4 drawScene(Fragment in [[stage_in]], constant Scene &scene [[buff
     color = mix(color, air, saturate(1 - exp(-amount * amount * 1.5 / (max(d.y, 0.0) + .10) - amount * .18)));
 
     float4 land = landMap.sample(smooth, at(uv), level(0));
-    color = color * (1 - land.a) + land.rgb;
+    color = color * (1 - land.a) + land.rgb * (1 + scene.flash * 1.2);
     // Mist in front of the land.
     color = mix(color, air, land.a * scene.fog * .35 * wisps);
+
+    if (scene.rain > .01) {
+        float falling = streaks(uv, 34, 1.9, scene.rain * .55, 1, scene) * .55 + streaks(uv, 62, 2.5, scene.rain * .65, 2, scene) * .36
+            + streaks(uv, 110, 3.2, scene.rain * .75, 3, scene) * .22;
+        color += falling * (air * .75 + color * .35);
+    }
     return float4(max(color, 0.0), 1);
 }
 
@@ -395,14 +424,103 @@ fragment float4 drawScene(Fragment in [[stage_in]], constant Scene &scene [[buff
 
 static float3 toneMap(float3 x) { return saturate((x * (2.51 * x + .03)) / (x * (2.43 * x + .59) + .14)); }
 
-/// Sharpening, calm, tone mapping and grain. The output is sRGB.
-fragment float4 finish(Fragment in [[stage_in]], constant Scene &scene [[buffer(0)]], texture2d<float> picture [[texture(0)]]) {
+/// The round top of a drop: its height at `q` from the center, for radius `r`.
+static float dome(float2 q, float r) { return sqrt(max(0.0, 1 - dot(q, q) / (r * r))) * r; }
+
+/// Water on the glass. x: its height. y: how much a running drop has wiped the mist away.
+static float2 water(float2 uv, constant Scene &scene) {
+    float height = 0, wiped = 0;
+    for (int k = 0; k < 2; k++) {       // still beads that swell and dry
+        float scale = k == 0 ? 11 : 34;
+        float2 p = uv * scale + float(k) * 7.3;
+        float3 h = hash3(floor(p) + float(k) * 91);
+        float life = fract(h.z + scene.time * .035 * (.5 + h.x));
+        float on = step(fract(h.y * 5.3), scene.glass * .6) * smoothstep(0.0, .08, life) * (1 - smoothstep(.55, 1.0, life));
+        float2 q = fract(p) - .3 - .4 * h.xy;
+        q.y *= .88;
+        float r = mix(.05, .27, pow(fract(h.x * 7.7), 3.0)) * on;
+        if (r > .01) height += dome(q, r) / scale;
+    }
+    for (int k = 0; k < 2; k++) {       // drops that gather and run
+        constexpr float cellHeight = 5.5;
+        float scale = k == 0 ? 6 : 10;
+        float2 p = uv * scale;
+        float column = floor(p.x);
+        float3 h = hash3(float2(column, 5 + float(k) * 13));
+        float run = scene.time * mix(.10, .24, h.x) * (.6 + scene.glass) + h.y * 20;
+        float y = p.y / cellHeight + floor(run) * .37 + h.z;
+        float3 g = hash3(float2(column + floor(y) * 3.1, floor(run) + float(k)));
+        if (g.x > scene.glass * .62) continue;
+        // Stick, then slip.
+        float t = fract(run), fall = 1 - (t + .10 * sin(t * 18.85));
+        float wobble = .5 + .22 * (g.y - .5) + .07 * sin(p.y * 2.3 + g.z * 6) + .035 * sin(p.y * 6.1);
+        float2 q = float2(fract(p.x) - wobble, (fract(y) - fall) * cellHeight);
+        float r = mix(.13, .22, g.y), fade = smoothstep(0.0, .06, t) * (1 - smoothstep(.92, 1.0, t));
+        height += dome(float2(q.x, q.y * (q.y > 0 ? .62 : .95)), r) / scale * fade;
+        float behind = step(0.0, q.y) * (1 - smoothstep(0.0, 3.2, q.y));
+        wiped = max(wiped, (1 - smoothstep(r * .45, r * .85, abs(q.x))) * behind * fade);
+        // Beads left in the trail.
+        float beads = p.y * 3.2, bead = .075 * hash(float2(floor(beads), column)) * behind * fade;
+        if (bead > .01) height += dome(float2(q.x, (fract(beads) - .5) / 3.2), bead) / scale;
+    }
+    return float2(height, wiped);
+}
+
+/// The scene out of focus. `blur` is a mip level, and `start` turns the ring of samples.
+static float3 blurred(texture2d<float> picture, float2 uv, float blur, int count, float start, float2 size) {
+    float radius = exp2(blur);
+    float3 sum = 0;
+    for (int i = 0; i < count; i++) {
+        float angle = start + float(i) * 2.39996;
+        float2 offset = float2(cos(angle), sin(angle)) * sqrt((float(i) + .5) / float(count)) * radius * 1.3 / size;
+        sum += picture.sample(smooth, at(uv + offset), level(blur - .7)).rgb;
+    }
+    return sum / float(count);
+}
+
+static float mistBlur(constant Scene &scene) { return 3.7 * smoothstep(0.0, .5, scene.glass); }
+
+/// The scene through misted glass. It has no detail, so it is drawn small.
+fragment float4 drawMist(Fragment in [[stage_in]], constant Scene &scene [[buffer(0)]], texture2d<float> picture [[texture(0)]]) {
+    return float4(blurred(picture, in.uv, max(mistBlur(scene), .7), 20, 0, scene.size), 1);
+}
+
+/// Rain on glass, sharpening, calm, tone mapping and grain. The output is sRGB.
+fragment float4 finish(Fragment in [[stage_in]], constant Scene &scene [[buffer(0)]], texture2d<float> picture [[texture(0)]],
+                       texture2d<float> mist [[texture(1)]]) {
     float2 place = at(in.uv);
     float smallest = floor(log2(max(scene.size.x, scene.size.y)));
-    float3 color = picture.sample(smooth, place, level(0)).rgb;
-    // Limited so edges don't grow halos.
-    float3 around = picture.sample(smooth, place, level(1.3)).rgb;
-    color = max(color + clamp((color - around) * .55, -around * .25 / (1 + around * scene.exposure * 2), around * .25), 0.0);
+    float2 seen = in.uv, lens = 0;
+    float blur = 0, drop = 0, clearing = 0;
+    if (scene.glass > .01) {
+        constexpr float nudge = .0007;
+        float2 p = float2(in.uv.x * scene.aspect, in.uv.y) * 1.25, wet = water(p, scene);
+        if (wet.x > 0) {        // only drops have a slope, and finding it is costly
+            float2 slope = (float2(water(p + float2(nudge, 0), scene).x, water(p + float2(0, nudge), scene).x) - wet.x) / nudge;
+            drop = smoothstep(.0, .0012, wet.x);
+            lens = -slope / sqrt(1 + dot(slope, slope));    // 0 at a drop's center, 1 at its edge
+            seen -= lens * float2(.20, .14) * drop;
+        }
+        clearing = max(drop, wet.y * .75);
+        blur = mix(mistBlur(scene), 1.0, clearing);
+    }
+    seen = clamp(seen, .002, .998);
+    float3 color;
+    if (blur < .3) color = picture.sample(smooth, at(seen), level(0)).rgb;
+    else if (clearing <= 0 && blur > 3) color = mist.sample(smooth, at(seen), level(0)).rgb;
+    else color = blurred(picture, seen, blur, 10, hash(in.position.xy) * 6.283, scene.size);
+    if (blur < .3) {
+        // Limited so edges don't grow halos.
+        float3 around = picture.sample(smooth, place, level(1.3)).rgb;
+        color = max(color + clamp((color - around) * .55, -around * .25 / (1 + around * scene.exposure * 2), around * .25), 0.0);
+    }
+    if (drop > 0) {
+        // A drop is a tiny fisheye: it shows the bright sky at its foot and the dark ground at its head.
+        float3 around = picture.sample(smooth, at(float2(.5, .6)), level(smallest - 1)).rgb;
+        float3 inside = mix(color, around, .5) * mix(1.55, .50, smoothstep(.10, .95, saturate(lens.y * .5 + .5)));
+        float rim = smoothstep(.72, 1.0, length(lens)) * .38, glint = 1 - smoothstep(0.0, .30, length(lens - float2(-.38, .48)));
+        color = mix(color, inside * (1 - rim) + around * glint * 1.6, drop);
+    }
     // Calm: pull towards the scene's own soft average so the background stays behind the cards.
     color = mix(color, picture.sample(smooth, place, level(smallest - 2)).rgb, scene.calm * .38);
     color = toneMap(color * scene.exposure * scene.dimming);
