@@ -29,14 +29,11 @@
   canvas { position: absolute; inset: 0; width: 100% !important; height: 100% !important; display: block; }
   #cards { position: absolute; inset: 0; padding: 64px 12px 24px; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; gap: 18px; }
   .wide #cards { max-width: 560px; margin: 0 auto; }
-  /* Clear until its text needs help; keepReadable() sets --tint and --blur per card, and the ink. */
-  #cards { --ink: 255 255 255; --shade: 12 16 24; }
-  #cards.dark-ink { --ink: 10 14 22; --shade: 255 255 255; }
-  .card { border-radius: 15px; padding: 16px; flex: none; color: rgb(var(--ink)); background: rgb(var(--shade) / var(--tint, 0));
-    backdrop-filter: blur(var(--blur, 0px)); box-shadow: inset 0 0 0 .5px rgb(var(--ink) / .22);
-    text-shadow: 0 0 3px rgb(var(--shade) / .5), 0 1px 10px rgb(var(--shade) / .4); transition: backdrop-filter .3s, color .3s; }
-  .dim { color: rgb(var(--ink) / .92); }
-  .bare .card, .flashing .card { transition: none; }
+  /* Fully clear by default: no tint, no blur. The text's own soft shadow is all that separates it. */
+  .card { border-radius: 15px; padding: 16px; flex: none; color: #fff; background: rgb(12 16 24 / var(--tint, 0));
+    backdrop-filter: blur(var(--blur, 0px)); box-shadow: inset 0 0 0 .5px rgb(255 255 255 / .22);
+    text-shadow: 0 0 3px rgb(0 0 0 / .55), 0 1px 10px rgb(0 0 0 / .45); }
+  .dim { color: rgb(255 255 255 / .92); }
   .temp { font: 700 38px/1.2 ui-rounded, -apple-system, sans-serif; }
   .hours { display: flex; justify-content: space-between; text-align: center; }
   .day { display: flex; justify-content: space-between; padding: 7px 0; }
@@ -62,7 +59,7 @@
   <h2>Presentation</h2><div id="lookRows"></div>
   <div class="buttons" style="margin-top:8px">
     <button id="tCards">Cards</button><button id="tDark">Dark mode</button>
-    <button id="tWide">Wide</button><button id="tStill">Still</button><button id="tGuard">Keep text readable</button>
+    <button id="tWide">Wide</button><button id="tStill">Still</button>
   </div>
   <div id="stats"></div>
 </aside>
@@ -130,22 +127,6 @@ function sunElevation(lat, day, hour) {
   const decl = -23.44 * RAD * Math.cos(2 * Math.PI * (day + 10) / 365);
   const h = (hour - 12) * 15 * RAD;
   return Math.asin(Math.sin(lat * RAD) * Math.sin(decl) + Math.cos(lat * RAD) * Math.cos(decl) * Math.cos(h)) / RAD;
-}
-
-const luminance = rgb => [.2126, .7152, .0722].reduce((sum, w, i) => {
-  const c = rgb[i] / 255; return sum + w * (c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4); }, 0);
-const over = (top, alpha, under) => under.map((u, i) => u + (top[i] - u) * alpha);
-/** WCAG contrast of ink (at its weakest, 92% opacity) on a backdrop seen through a tint. */
-function contrast(theme, tint, backdrop) {
-  const bg = over(theme.shade, tint, backdrop), a = luminance(over(theme.ink, .92, bg)), b = luminance(bg);
-  return (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
-}
-const THEMES = { light: { ink: [255, 255, 255], shade: [12, 16, 24] }, dark: { ink: [10, 14, 22], shade: [255, 255, 255] } };
-/** Smallest tint, from `least` up, at which every backdrop reaches the target contrast. */
-function tintNeeded(theme, backdrops, target, least = 0) {
-  let tint = least;
-  for (const b of backdrops) while (tint < 1 && contrast(theme, tint, b) < target) tint = Math.min(1, tint + .01);
-  return tint;
 }
 
 /** Direction for the camera's frame. The camera pans so a low sun stays in view: it rises on the
@@ -752,7 +733,7 @@ const showError = message => { $('error').style.display = 'block'; $('error').te
 window.addEventListener('error', e => showError(e.message));
 
 const params = new URLSearchParams(location.hash.slice(1));
-const state = { condition: 'partly', place: 'toronto', biome: 'city', day: 172, hour: 15, calm: .30, tint: 0, blur: 0, guard: 1, glass: 1, scale: .5, cards: 1, darkMode: 1, wide: 0,
+const state = { condition: 'partly', place: 'toronto', biome: 'city', day: 172, hour: 15, calm: .30, tint: 0, blur: 0, glass: 1, scale: .5, cards: 1, darkMode: 1, wide: 0,
   still: matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : 0, ...CONDITIONS.partly };
 /** Reads "lat, lon". Returns false and changes nothing if it isn't a valid coordinate. */
 function setCustom(text) {
@@ -850,8 +831,8 @@ function renderFrame(dt) {
 
 // ───────────────────────── Controls ─────────────────────────
 
-function changed() { settleSoon = true; settle = Math.min(settle, 3); refresh(); if (state.still) renderStill(); }
-function renderStill() { resize(); settle = 0; let v; for (let i = 0; i < 32; i++) v = renderFrame(0); keepReadable(0, true); stats(v, 'still'); document.body.dataset.ready = '1'; }
+function changed() { settle = Math.min(settle, 3); refresh(); if (state.still) renderStill(); }
+function renderStill() { resize(); settle = 0; let v; for (let i = 0; i < 32; i++) v = renderFrame(0); stats(v, 'still'); document.body.dataset.ready = '1'; }
 
 function buttons(host, table, current, pick) {
   for (const [key, { label }] of Object.entries(table)) {
@@ -882,14 +863,15 @@ slider('lookRows', 'tint', 'Card tint', 0, .8, .01);
 slider('lookRows', 'blur', 'Card blur', 0, 40, 1, v => v.toFixed(0));
 slider('lookRows', 'glass', 'Rain on glass', 0, 1, .01);
 slider('lookRows', 'scale', 'Cloud detail', .2, 1, .05);
-for (const [id, key] of [['tCards', 'cards'], ['tDark', 'darkMode'], ['tWide', 'wide'], ['tStill', 'still'], ['tGuard', 'guard']])
+for (const [id, key] of [['tCards', 'cards'], ['tDark', 'darkMode'], ['tWide', 'wide'], ['tStill', 'still']])
   $(id).onclick = () => { state[key] = state[key] ? 0 : 1; changed(); };
 
 function refresh() {
   sliders.forEach(f => f());
   for (const [host, key] of [['conditions', 'condition'], ['places', 'place'], ['biomes', 'biome']])
     for (const b of $(host).children) b.setAttribute('aria-pressed', b.dataset.key === state[key]);
-  for (const [id, key] of [['tCards', 'cards'], ['tDark', 'darkMode'], ['tWide', 'wide'], ['tStill', 'still'], ['tGuard', 'guard']]) $(id).setAttribute('aria-pressed', !!state[key]);
+  for (const [id, key] of [['tCards', 'cards'], ['tDark', 'darkMode'], ['tWide', 'wide'], ['tStill', 'still']]) $(id).setAttribute('aria-pressed', !!state[key]);
+  $('cards').style.setProperty('--blur', `${state.blur}px`); $('cards').style.setProperty('--tint', state.tint);
   $('auto').textContent = state.biome === autoBiome(state.place) ? '(picked automatically)' : '(changed by hand)';
   const c = document.body.classList;
   c.toggle('nocards', !state.cards); c.toggle('dark', !!state.darkMode); c.toggle('light', !state.darkMode); c.toggle('wide', !!state.wide); c.toggle('phone', !state.wide);
@@ -902,101 +884,18 @@ function refresh() {
     e.innerHTML = `<span>${n}</span><span><span class="dim">${temp - 5 + i % 3}°</span> &nbsp; ${temp + 2 - i % 2}°</span>`; return e; }));
 }
 let fps = 0;
-function stats(v, mode) { $('stats').textContent = `${mode} · sun ${v.elevation.toFixed(1)}° · clouds ${cloudA.width}×${cloudA.height}` + (state.cards && state.guard ? ` · lowest text contrast ${readable.lowest.toFixed(1)}:1, ${readable.helped} of 3 cards adjusted` : ''); }
-
-/** Finds text that fails the contrast guideline and fixes it with the least change:
- *  ink colour for the whole screen, then blur and just enough tint on each failing card. */
-const BLUR = 14, probe = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
-const moreContrast = matchMedia('(prefers-contrast: more)');
-const readable = { ink: 'light', wantsSwitchSince: null, cards: new Map(), lowest: 0, helped: 0 };
-
-/** The picture at a quarter of screen size, plus a copy blurred like a card's backdrop. */
-function samplePicture(box) {
-  const w = Math.max(1, Math.round(box.width / 4)), h = Math.max(1, Math.round(box.height / 4));
-  if (probe.canvas.width !== w || probe.canvas.height !== h) Object.assign(probe.canvas, { width: w, height: h });
-  probe.drawImage($('gl'), 0, 0, w, h);
-  const sharp = probe.getImageData(0, 0, w, h).data, sigma = BLUR / 4, reach = Math.ceil(sigma * 2.5);
-  const weights = Array.from({ length: reach * 2 + 1 }, (_, i) => Math.exp(-((i - reach) ** 2) / (2 * sigma * sigma)));
-  const total = weights.reduce((a, b) => a + b);
-  const smear = (src, dx, dy) => { const out = new Float32Array(src.length);
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) for (let k = -reach; k <= reach; k++) {
-      const from = (clamp(y + k * dy, 0, h - 1) * w + clamp(x + k * dx, 0, w - 1)) * 4, to = (y * w + x) * 4, f = weights[k + reach] / total;
-      out[to] += src[from] * f; out[to + 1] += src[from + 1] * f; out[to + 2] += src[from + 2] * f; }
-    return out; };
-  return { w, h, sharp, soft: smear(smear(sharp, 1, 0), 0, 1) };
-}
-/** The darkest and brightest colours behind each run of text in a card. */
-function backdropsOf(card, box, picture, data) {
-  const found = [], walker = document.createTreeWalker(card, NodeFilter.SHOW_TEXT), range = document.createRange();
-  while (walker.nextNode()) {
-    if (!walker.currentNode.data.trim()) continue;
-    range.selectNodeContents(walker.currentNode); const r = range.getBoundingClientRect();
-    if (r.bottom < box.top || r.top > box.bottom) continue;
-    const cell = (v, start, size, n) => clamp(Math.floor((v - start) / size * n), 0, n - 1);
-    let lo = null, hi = null, loL = 9, hiL = -1;
-    for (let y = cell(r.top, box.top, box.height, picture.h); y <= cell(r.bottom, box.top, box.height, picture.h); y++)
-      for (let x = cell(r.left, box.left, box.width, picture.w); x <= cell(r.right, box.left, box.width, picture.w); x++) {
-        const i = (y * picture.w + x) * 4, c = [data[i], data[i + 1], data[i + 2]], l = luminance(c);
-        if (l < loL) { loL = l; lo = c; } if (l > hiL) { hiL = l; hi = c; } }
-    found.push(lo, hi);
-  }
-  return found;
-}
-function keepReadable(now, settleAtOnce = false) {
-  if (!state.cards) return;
-  const cards = [...document.querySelectorAll('.card')], box = $('device').getBoundingClientRect();
-  if (!state.guard) {
-    for (const c of cards) { c.style.setProperty('--tint', state.tint); c.style.setProperty('--blur', `${state.blur}px`); }
-    $('cards').classList.remove('dark-ink'); readable.ink = 'light'; readable.cards.clear(); return;
-  }
-  const goal = moreContrast.matches ? 7 : 4.5, target = goal * 1.06;   // headroom for motion between checks
-  const picture = samplePicture(box);
-  const measured = cards.map(card => ({ card, sharp: backdropsOf(card, box, picture, picture.sharp), soft: backdropsOf(card, box, picture, picture.soft) }));
-  const plan = theme => measured.map(m => {
-    const clear = tintNeeded(theme, m.sharp, target, state.tint) <= state.tint;
-    return clear ? { tint: state.tint, blur: state.blur, clear } : { tint: tintNeeded(theme, m.soft, target, state.tint), blur: Math.max(BLUR, state.blur), clear };
-  });
-  const plans = { light: plan(THEMES.light), dark: plan(THEMES.dark) };
-  const cost = p => p.reduce((sum, c) => sum + c.tint + (c.clear ? 0 : .08), 0) / p.length;
-  // White is the house style, so dark ink has to be clearly better; more so in dark mode.
-  const lead = cost(plans.light) - cost(plans.dark) - (state.darkMode ? .12 : .03), other = readable.ink === 'light' ? 'dark' : 'light';
-  const better = readable.ink === 'light' ? lead > 0 : lead < 0;
-  if (settleAtOnce) readable.ink = lead > 0 ? 'dark' : 'light';
-  else if (!better) readable.wantsSwitchSince = null;
-  else if ((readable.wantsSwitchSince ??= now) < now - 2000) { readable.ink = other; readable.wantsSwitchSince = null; settleAtOnce = true; }
-  $('cards').classList.toggle('dark-ink', readable.ink === 'dark');
-
-  readable.lowest = 99; readable.helped = 0;
-  plans[readable.ink].forEach((want, i) => {
-    const { card, sharp, soft } = measured[i], had = readable.cards.get(card);
-    // Help arrives at once and leaves slowly, so lightning and drifting cloud don't make cards flicker.
-    if (had && !settleAtOnce) {
-      if (!want.clear) want.clearSince = null; else want.clearSince = had.clearSince ?? now;
-      want.tint = Math.max(want.tint, had.tint - .01);
-      if (want.clear && had.blur > want.blur && (want.tint > state.tint || now - want.clearSince < 3000)) want.blur = had.blur;
-    }
-    readable.cards.set(card, want);
-    card.style.setProperty('--tint', want.tint.toFixed(3)); card.style.setProperty('--blur', `${want.blur}px`);
-    for (const b of want.blur >= BLUR ? soft : sharp) readable.lowest = Math.min(readable.lowest, contrast(THEMES[readable.ink], want.tint, b));
-    if (want.tint > state.tint || want.blur > state.blur) readable.helped++;
-  });
-}
+function stats(v, mode) { $('stats').textContent = `${mode} · sun ${v.elevation.toFixed(1)}° · clouds ${cloudA.width}×${cloudA.height}`; }
 
 // 30 fps cap; the browser stops calling this when the tab is hidden.
-let last = performance.now(), statAt = 0, checkAt = 0, settleSoon = true;
+let last = performance.now(), statAt = 0;
 function loop(now) {
   requestAnimationFrame(loop);
   if (state.still || now - last < 1000 / 30 - 3) return;
   const dt = Math.min((now - last) / 1000, .1); fps = mix(fps || 30, 1000 / (now - last), .1); last = now;
   resize(); const v = renderFrame(dt);
-  // A flash outruns the regular check, so fix it in the same frame that draws it.
-  const flashing = U.uFlash.value > .01; $('cards').classList.toggle('flashing', flashing);
-  if (settleSoon ? settle > 8 : flashing || now - checkAt > 200) { keepReadable(now, settleSoon); settleSoon = false; checkAt = now; }
   if (now - statAt > 400) { stats(v, `${fps.toFixed(0)} fps`); statAt = now; }
 }
 addEventListener('resize', () => { if (state.still) renderStill(); });
-$('cards').addEventListener('scroll', () => { if (state.still) keepReadable(0, true); });
-moreContrast.addEventListener('change', changed);
 refresh();
 if (state.still) renderStill();
 requestAnimationFrame(loop);
