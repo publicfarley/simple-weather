@@ -4,8 +4,10 @@ import Testing
 
 private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
 private let gmt: Calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = .gmt; return c }()
-private let toronto = Coordinate(latitude: 43.65, longitude: -79.38)!
-private let paris = Coordinate(latitude: 48.85, longitude: 2.35)!
+
+private func coordinate(_ latitude: Double, _ longitude: Double) throws -> Coordinate {
+    try #require(Coordinate(latitude: latitude, longitude: longitude))
+}
 
 private func c(_ v: Double) -> Measurement<UnitTemperature> { .init(value: v, unit: .celsius) }
 
@@ -14,7 +16,8 @@ private func snapshot(at now: Date, hours: Int = 30, days: Int = 10) -> WeatherS
         current: .init(date: now, temperature: c(20), apparentTemperature: c(19),
                        windSpeed: .init(value: 2, unit: .metersPerSecond), windDirection: nil, humidity: 0.4,
                        uvIndex: 7, conditionRaw: "clear", conditionDescription: "Clear", symbolName: "sun.max",
-                       precipitationIntensity: nil, pressure: .init(value: 1010, unit: .hectopascals)),
+                       precipitationIntensity: nil, pressure: .init(value: 1010, unit: .hectopascals), cloudCover: 0.5,
+                       visibility: .init(value: 20, unit: .kilometers), isDaylight: true),
         hourly: (1...max(hours, 1)).prefix(hours).map {
             .init(date: now.addingTimeInterval(Double($0) * 3600), temperature: c(18), conditionRaw: "clear",
                   conditionDescription: "Clear", symbolName: "sun.max", precipitationChance: 0.2)
@@ -26,8 +29,8 @@ private func snapshot(at now: Date, hours: Int = 30, days: Int = 10) -> WeatherS
     )
 }
 
-private func forecast(fetchedAt: Date = t0) -> Forecast {
-    try! Forecast(snapshot: snapshot(at: fetchedAt), fetchedAt: fetchedAt)
+private func forecast(fetchedAt: Date = t0) throws -> Forecast {
+    try Forecast(snapshot: snapshot(at: fetchedAt), fetchedAt: fetchedAt)
 }
 
 private func state(_ pairs: [(Coordinate, LoadState<Forecast>)] = [], inFlight: Set<Coordinate> = []) -> WeatherFeature.State {
@@ -36,6 +39,14 @@ private func state(_ pairs: [(Coordinate, LoadState<Forecast>)] = [], inFlight: 
 
 @Suite("WeatherFeature reducer")
 struct WeatherFeatureReducerTests {
+    private let toronto: Coordinate
+    private let paris: Coordinate
+
+    init() throws {
+        toronto = try coordinate(43.65, -79.38)
+        paris = try coordinate(48.85, 2.35)
+    }
+
     @Test("first request starts loading and emits one fetch")
     func firstRequest() {
         let r = WeatherFeature.reduce(.init(), .requested(toronto, at: t0, force: false))
@@ -61,16 +72,16 @@ struct WeatherFeatureReducerTests {
     }
 
     @Test("fresh forecast is not refetched unless forced")
-    func freshNotRefetched() {
-        let s = state([(toronto, .loaded(forecast(fetchedAt: t0)))])
+    func freshNotRefetched() throws {
+        let s = state([(toronto, .loaded(try forecast(fetchedAt: t0)))])
         let soon = t0.addingTimeInterval(10 * 60)
         #expect(WeatherFeature.reduce(s, .requested(toronto, at: soon, force: false)).effects.isEmpty)
         #expect(WeatherFeature.reduce(s, .requested(toronto, at: soon, force: true)).effects == [.fetch(toronto)])
     }
 
     @Test("stale forecast refetches and stays visible as previous")
-    func staleWhileRevalidate() {
-        let old = forecast(fetchedAt: t0)
+    func staleWhileRevalidate() throws {
+        let old = try forecast(fetchedAt: t0)
         let s = state([(toronto, .loaded(old))])
         let later = t0.addingTimeInterval(31 * 60)
         let r = WeatherFeature.reduce(s, .requested(toronto, at: later, force: false))
@@ -79,9 +90,9 @@ struct WeatherFeatureReducerTests {
     }
 
     @Test("loaded stores the forecast and clears in-flight")
-    func loaded() {
+    func loaded() throws {
         let started = WeatherFeature.reduce(.init(), .requested(toronto, at: t0, force: false)).state
-        let f = forecast()
+        let f = try forecast()
         let r = WeatherFeature.reduce(started, .loaded(toronto, f))
         #expect(r.state.forecasts[toronto] == .loaded(f))
         #expect(r.state.inFlight.isEmpty)
@@ -89,8 +100,8 @@ struct WeatherFeatureReducerTests {
     }
 
     @Test("failure keeps the previous forecast and clears in-flight")
-    func failureKeepsPrevious() {
-        let old = forecast()
+    func failureKeepsPrevious() throws {
+        let old = try forecast()
         let s = state([(toronto, .loading(previous: old))], inFlight: [toronto])
         let r = WeatherFeature.reduce(s, .failed(toronto, .offline))
         #expect(r.state.forecasts[toronto] == .failed(.offline, previous: old))
@@ -115,6 +126,12 @@ private actor Calls { var n = 0; func bump() { n += 1 } }
 
 @Suite("WeatherFeature effects through the Store")
 struct WeatherFeatureEffectTests {
+    private let toronto: Coordinate
+
+    init() throws {
+        toronto = try coordinate(43.65, -79.38)
+    }
+
     @Test("fetch effect loads a parsed forecast")
     @MainActor
     func success() async {
@@ -145,7 +162,8 @@ struct WeatherFeatureEffectTests {
         let bad = WeatherSnapshot(current: .init(date: t0, temperature: c(.nan), apparentTemperature: c(1),
             windSpeed: .init(value: 1, unit: .metersPerSecond), windDirection: nil, humidity: 0.1, uvIndex: 1,
             conditionRaw: "clear", conditionDescription: "", symbolName: "sun.max", precipitationIntensity: nil,
-            pressure: .init(value: 1000, unit: .hectopascals)), hourly: [], daily: [])
+            pressure: .init(value: 1000, unit: .hectopascals), cloudCover: 0.5,
+                       visibility: .init(value: 20, unit: .kilometers), isDaylight: true), hourly: [], daily: [])
         let env = WeatherEnvironment(client: .init { _ in bad }, now: { t0 })
         let store = Store<WeatherFeature>(initial: .init(), environment: env)
         await store.send(.requested(toronto, at: t0, force: false))
@@ -157,6 +175,14 @@ struct WeatherFeatureEffectTests {
 
 @Suite("render → ScreenState")
 struct RenderTests {
+    private let toronto: Coordinate
+    private let paris: Coordinate
+
+    init() throws {
+        toronto = try coordinate(43.65, -79.38)
+        paris = try coordinate(48.85, 2.35)
+    }
+
     private func render(_ loc: LocationStatus, _ s: WeatherFeature.State, now: Date = t0) -> ScreenState {
         ScreenState.render(location: loc, weather: s, now: now, calendar: gmt)
     }
@@ -179,16 +205,16 @@ struct RenderTests {
     }
 
     @Test("loading with a previous forecast shows it as refreshing")
-    func loadingWithPrevious() {
-        let s = state([(toronto, .loading(previous: forecast()))], inFlight: [toronto])
+    func loadingWithPrevious() throws {
+        let s = state([(toronto, .loading(previous: try forecast()))], inFlight: [toronto])
         guard case let .showing(data, isRefreshing) = render(.ready(toronto), s) else { Issue.record("expected showing"); return }
         #expect(isRefreshing)
         #expect(data.current.temperature == c(20))
     }
 
     @Test("loaded shows data windowed to 12 hours and 7 days")
-    func loadedWindowed() {
-        let s = state([(toronto, .loaded(forecast()))])
+    func loadedWindowed() throws {
+        let s = state([(toronto, .loaded(try forecast()))])
         guard case let .showing(data, isRefreshing) = render(.ready(toronto), s) else { Issue.record("expected showing"); return }
         #expect(!isRefreshing)
         #expect(data.hourly.count <= ForecastWindows.maxHours)
@@ -197,16 +223,16 @@ struct RenderTests {
     }
 
     @Test("rest-of-today precipitation comes from the windowed hours")
-    func restOfToday() {
-        let s = state([(toronto, .loaded(forecast()))])
+    func restOfToday() throws {
+        let s = state([(toronto, .loaded(try forecast()))])
         guard case let .showing(data, _) = render(.ready(toronto), s) else { Issue.record("expected showing"); return }
         #expect(data.precipitationChanceToday == 0.2)
         #expect(data.todaysDailyChance == 0.1)
     }
 
     @Test("failure with a previous forecast keeps showing it")
-    func failedKeepsPrevious() {
-        let s = state([(toronto, .failed(.offline, previous: forecast()))])
+    func failedKeepsPrevious() throws {
+        let s = state([(toronto, .failed(.offline, previous: try forecast()))])
         guard case let .showing(_, isRefreshing) = render(.ready(toronto), s) else { Issue.record("expected showing"); return }
         #expect(!isRefreshing)
     }
@@ -217,14 +243,20 @@ struct RenderTests {
     }
 
     @Test("only the selected coordinate is rendered")
-    func selection() {
-        let s = state([(paris, .loaded(forecast()))])
+    func selection() throws {
+        let s = state([(paris, .loaded(try forecast()))])
         #expect(render(.ready(toronto), s) == .loading)
     }
 }
 
 @Suite("AppFeature routes the weather slice")
 struct AppFeatureTests {
+    private let toronto: Coordinate
+
+    init() throws {
+        toronto = try coordinate(43.65, -79.38)
+    }
+
     @Test("weather actions and effects are wrapped")
     func wraps() {
         let r = AppFeature.reduce(.init(), .weather(.requested(toronto, at: t0, force: false)))

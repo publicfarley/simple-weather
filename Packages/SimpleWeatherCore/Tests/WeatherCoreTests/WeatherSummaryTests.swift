@@ -20,7 +20,8 @@ private func current(temperature: Double = 4) -> WeatherSnapshot.Current {
     .init(date: t0, temperature: temp(temperature), apparentTemperature: temp(1),
           windSpeed: .init(value: 3, unit: .metersPerSecond), windDirection: nil, humidity: 0.6, uvIndex: 1,
           conditionRaw: "partlyCloudy", conditionDescription: "Partly Cloudy", symbolName: "cloud.sun",
-          precipitationIntensity: nil, pressure: .init(value: 1012, unit: .hectopascals))
+          precipitationIntensity: nil, pressure: .init(value: 1012, unit: .hectopascals), cloudCover: 0.5,
+                       visibility: .init(value: 20, unit: .kilometers), isDaylight: true)
 }
 
 private func day(_ start: Date, high: Double, low: Double) -> WeatherSnapshot.Day {

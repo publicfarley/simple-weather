@@ -16,15 +16,20 @@ public struct WeatherSnapshot: Equatable, Sendable {
         public var symbolName: String
         public var precipitationIntensity: Measurement<UnitSpeed>?
         public var pressure: Measurement<UnitPressure>
+        public var cloudCover: Double
+        public var visibility: Measurement<UnitLength>
+        public var isDaylight: Bool
 
         public init(date: Date, temperature: Measurement<UnitTemperature>, apparentTemperature: Measurement<UnitTemperature>,
                     windSpeed: Measurement<UnitSpeed>, windDirection: Measurement<UnitAngle>?, humidity: Double,
                     uvIndex: Int, conditionRaw: String, conditionDescription: String, symbolName: String,
-                    precipitationIntensity: Measurement<UnitSpeed>?, pressure: Measurement<UnitPressure>) {
+                    precipitationIntensity: Measurement<UnitSpeed>?, pressure: Measurement<UnitPressure>,
+                    cloudCover: Double, visibility: Measurement<UnitLength>, isDaylight: Bool) {
             self.date = date; self.temperature = temperature; self.apparentTemperature = apparentTemperature
             self.windSpeed = windSpeed; self.windDirection = windDirection; self.humidity = humidity
             self.uvIndex = uvIndex; self.conditionRaw = conditionRaw; self.conditionDescription = conditionDescription
             self.symbolName = symbolName; self.precipitationIntensity = precipitationIntensity; self.pressure = pressure
+            self.cloudCover = cloudCover; self.visibility = visibility; self.isDaylight = isDaylight
         }
     }
 

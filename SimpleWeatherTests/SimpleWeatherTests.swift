@@ -236,7 +236,8 @@ private func stubSnapshot(now: Date) -> WeatherSnapshot {
         current: .init(date: now, temperature: c(20), apparentTemperature: c(19),
                        windSpeed: .init(value: 2, unit: .metersPerSecond), windDirection: nil, humidity: 0.4,
                        uvIndex: 7, conditionRaw: "clear", conditionDescription: "Clear", symbolName: "sun.max",
-                       precipitationIntensity: nil, pressure: .init(value: 1010, unit: .hectopascals)),
+                       precipitationIntensity: nil, pressure: .init(value: 1010, unit: .hectopascals), cloudCover: 0.5,
+                       visibility: .init(value: 20, unit: .kilometers), isDaylight: true),
         hourly: (1...30).map {
             .init(date: now.addingTimeInterval(Double($0) * 3600), temperature: c(18), conditionRaw: "clear",
                   conditionDescription: "Clear", symbolName: "sun.max", precipitationChance: 0.2)

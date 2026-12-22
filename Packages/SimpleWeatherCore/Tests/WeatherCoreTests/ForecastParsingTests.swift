@@ -5,11 +5,14 @@ import Testing
 private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
 private func c(_ v: Double) -> Measurement<UnitTemperature> { .init(value: v, unit: .celsius) }
 
-private func current(humidity: Double = 0.5, uv: Int = 4, symbol: String = "cloud.sun", temp: Double = 20) -> WeatherSnapshot.Current {
-    .init(date: t0, temperature: c(temp), apparentTemperature: c(19), windSpeed: .init(value: 3, unit: .metersPerSecond),
-          windDirection: .init(value: 90, unit: .degrees), humidity: humidity, uvIndex: uv, conditionRaw: "partlyCloudy",
+private func current(humidity: Double = 0.5, uv: Int = 4, symbol: String = "cloud.sun", temp: Double = 20,
+                     raw: String = "partlyCloudy", wind: Double = 3, cloudCover: Double = 0.5, visibility: Double = 20,
+                     isDaylight: Bool = true) -> WeatherSnapshot.Current {
+    .init(date: t0, temperature: c(temp), apparentTemperature: c(19), windSpeed: .init(value: wind, unit: .metersPerSecond),
+          windDirection: .init(value: 90, unit: .degrees), humidity: humidity, uvIndex: uv, conditionRaw: raw,
           conditionDescription: "Partly Cloudy", symbolName: symbol, precipitationIntensity: nil,
-          pressure: .init(value: 1013, unit: .hectopascals))
+          pressure: .init(value: 1013, unit: .hectopascals), cloudCover: cloudCover,
+          visibility: .init(value: visibility, unit: .kilometers), isDaylight: isDaylight)
 }
 private func hour(_ offset: Double, p: Double = 0.1, raw: String = "clear") -> WeatherSnapshot.Hour {
     .init(date: t0.addingTimeInterval(offset * 3600), temperature: c(18), conditionRaw: raw, conditionDescription: "x", symbolName: "sun.max", precipitationChance: p)
@@ -72,6 +75,27 @@ struct ForecastParsingTests {
         #expect(throws: WeatherFetchError.self) {
             try Forecast(snapshot: .init(current: current(), hourly: [hour(0, p: .infinity)], daily: []), fetchedAt: t0)
         }
+    }
+
+    @Test("carries the background scene, with snow strength the condition alone loses")
+    func scene() throws {
+        let blizzard = current(raw: "blizzard", wind: 12, cloudCover: 0.95, visibility: 0.4)
+        let parsed = try Forecast(snapshot: .init(current: blizzard, hourly: [], daily: []), fetchedAt: t0).current
+        #expect(parsed.condition == .snow)
+        #expect(parsed.scene == SceneWeather(cloudCover: 0.95, darkness: 0.45, fog: 1, snow: 1, windSpeed: 12))
+    }
+
+    @Test("carries daylight", arguments: [true, false])
+    func daylight(isDaylight: Bool) throws {
+        let parsed = try Forecast(snapshot: .init(current: current(isDaylight: isDaylight), hourly: [], daily: []), fetchedAt: t0)
+        #expect(parsed.current.isDaylight == isDaylight)
+    }
+
+    @Test("unusable cloud cover and visibility fall back to the usual look instead of failing the forecast")
+    func sceneFallback() throws {
+        let rain = current(raw: "rain", wind: 3, cloudCover: .nan, visibility: .nan)
+        let parsed = try Forecast(snapshot: .init(current: rain, hourly: [], daily: []), fetchedAt: t0)
+        #expect(parsed.current.scene == SceneWeather(cloudCover: 0.92, darkness: 0.55, fog: 0.32, rain: 0.45, windSpeed: 3))
     }
 
     @Test("UV categories", arguments: [(-1, UVCategory.low), (0, .low), (2, .low), (3, .moderate), (5, .moderate),

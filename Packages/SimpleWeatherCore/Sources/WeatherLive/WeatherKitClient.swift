@@ -43,7 +43,8 @@ extension WeatherSnapshot {
                 humidity: current.humidity, uvIndex: current.uvIndex.value,
                 conditionRaw: current.condition.rawValue, conditionDescription: current.condition.description,
                 symbolName: current.symbolName, precipitationIntensity: current.precipitationIntensity,
-                pressure: current.pressure
+                pressure: current.pressure, cloudCover: current.cloudCover,
+                visibility: current.visibility, isDaylight: current.isDaylight
             ),
             hourly: hourly.map {
                 .init(date: $0.date, temperature: $0.temperature, conditionRaw: $0.condition.rawValue,

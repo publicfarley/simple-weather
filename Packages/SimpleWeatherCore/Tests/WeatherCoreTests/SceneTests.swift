@@ -76,6 +76,71 @@ struct SceneWeatherTests {
     }
 }
 
+@Suite("Scene weather from live conditions")
+struct LiveSceneWeatherTests {
+    private func look(_ raw: String, cloudCover: Double = 0.5, kilometers: Double = 20, wind: Double = 3) -> SceneWeather {
+        SceneWeather(conditionRaw: raw, cloudCover: cloudCover, visibility: .init(value: kilometers, unit: .kilometers),
+                     windSpeed: .init(value: wind, unit: .metersPerSecond))
+    }
+
+    /// Expected values: darkness, fog, rain, snow, storm.
+    private static let looks: [([String], [Double])] = [
+        (["clear", "mostlyClear", "hot", "frigid"], [0, 0.04, 0, 0, 0]),
+        (["partlyCloudy", "breezy", "windy", "zzz"], [0.10, 0.06, 0, 0, 0]),
+        (["cloudy", "mostlyCloudy"], [0.40, 0.16, 0, 0, 0]),
+        (["foggy"], [0.20, 0.90, 0, 0, 0]),
+        (["haze", "smoky", "blowingDust"], [0.10, 0.50, 0, 0, 0]),
+        (["drizzle", "freezingDrizzle"], [0.55, 0.32, 0.25, 0, 0]),
+        (["rain", "freezingRain"], [0.55, 0.32, 0.45, 0, 0]),
+        (["heavyRain", "hail", "hurricane", "tropicalStorm"], [0.75, 0.45, 1, 0, 0]),
+        (["isolatedThunderstorms", "scatteredThunderstorms", "strongStorms", "thunderstorms"], [0.95, 0.30, 0.8, 0, 1]),
+        (["sunShowers"], [0.10, 0.06, 0.45, 0, 0]),
+        (["sunFlurries"], [0.10, 0.06, 0, 0.25, 0]),
+        (["flurries"], [0.30, 0.42, 0, 0.25, 0]),
+        (["snow"], [0.30, 0.42, 0, 0.5, 0]),
+        (["heavySnow", "blowingSnow"], [0.30, 0.42, 0, 0.8, 0]),
+        (["blizzard"], [0.45, 0.80, 0, 1, 0]),
+        (["sleet", "wintryMix"], [0.30, 0.42, 0.25, 0.25, 0])
+    ]
+
+    @Test("each WeatherKit condition has a look", arguments: looks)
+    func conditions(raws: [String], expected: [Double]) {
+        for raw in raws {
+            let look = look(raw)
+            #expect([look.darkness, look.fog, look.rain, look.snow, look.storm] == expected, "\(raw)")
+        }
+    }
+
+    @Test("live cloud cover replaces the preset unless it is unusable", arguments: [
+        (0, 0), (0.3, 0.3), (1, 1), (-0.2, 0), (1.4, 1), (.nan, 0.46), (.infinity, 0.46)
+    ])
+    func cloudCover(live: Double, expected: Double) { #expect(look("partlyCloudy", cloudCover: live).cloudCover == expected) }
+
+    @Test("fog thickens once visibility drops below 10 km", arguments: [
+        ("partlyCloudy", 20.0, 0.06), ("partlyCloudy", 10, 0.06), ("partlyCloudy", 9, 0.1599), ("partlyCloudy", 5, 0.4797),
+        ("partlyCloudy", 2, 0.9594), ("partlyCloudy", 0.5, 1), ("partlyCloudy", 0, 1), ("partlyCloudy", -0.0, 1),
+        ("foggy", 5, 0.90), ("partlyCloudy", -1, 0.06), ("partlyCloudy", .nan, 0.06), ("partlyCloudy", .infinity, 0.06)
+    ])
+    func fog(raw: String, kilometers: Double, expected: Double) {
+        #expect(isClose(look(raw, kilometers: kilometers).fog, expected, within: 1e-4))
+    }
+
+    @Test("wind stays within the range the look was tuned for", arguments: [
+        ("partlyCloudy", 3, 3), ("partlyCloudy", 0, 1), ("partlyCloudy", 40, 16), ("blizzard", .nan, 16), ("partlyCloudy", .nan, 4)
+    ])
+    func wind(raw: String, live: Double, expected: Double) {
+        #expect(isClose(look(raw, wind: live).windSpeed, expected, within: 1e-4))
+    }
+
+    @Test("units are converted")
+    func units() {
+        let look = SceneWeather(conditionRaw: "partlyCloudy", cloudCover: 0.5, visibility: .init(value: 5000, unit: .meters),
+                                windSpeed: .init(value: 18, unit: .kilometersPerHour))
+        #expect(isClose(look.fog, 0.4797, within: 1e-4))
+        #expect(isClose(look.windSpeed, 5, within: 1e-4))
+    }
+}
+
 @Suite("Biome grid")
 struct BiomeGridTests {
     private static let count = 3600 * 1800

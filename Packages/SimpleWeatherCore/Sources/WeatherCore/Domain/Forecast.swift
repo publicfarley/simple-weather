@@ -14,6 +14,9 @@ public struct CurrentConditions: Equatable, Sendable, Dated {
     public let symbolName: String          // already filled-variant mapped
     public let precipitationIntensity: Measurement<UnitSpeed>?
     public let pressure: Measurement<UnitPressure>
+    public let isDaylight: Bool
+    /// How the live background shows this weather.
+    public let scene: SceneWeather
 }
 
 /// `id` is the slot's date, never a random UUID.
@@ -64,7 +67,9 @@ public struct Forecast: Equatable, Sendable {
             uvIndex: max(0, c.uvIndex), uvCategory: UVCategory(index: c.uvIndex),
             condition: Condition(rawValue: c.conditionRaw), conditionDescription: c.conditionDescription,
             symbolName: WeatherSymbols.filledSymbol(for: c.symbolName),
-            precipitationIntensity: c.precipitationIntensity, pressure: c.pressure
+            precipitationIntensity: c.precipitationIntensity, pressure: c.pressure,
+            isDaylight: c.isDaylight,
+            scene: SceneWeather(conditionRaw: c.conditionRaw, cloudCover: c.cloudCover, visibility: c.visibility, windSpeed: c.windSpeed)
         )
         hourly = Self.sortedUnique(snapshot.hourly, by: \.date).map {
             HourSlot(date: $0.date, temperature: $0.temperature, condition: Condition(rawValue: $0.conditionRaw),
