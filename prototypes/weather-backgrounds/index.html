@@ -1,0 +1,617 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Weather background prototype</title>
+<style>
+  :root { color-scheme: dark; font: 13px/1.4 -apple-system, system-ui, sans-serif; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; background: #17181b; color: #e8e8ea; display: flex; }
+  #panel { width: 300px; flex: none; height: 100vh; overflow-y: auto; padding: 16px; background: #1f2024; }
+  #panel h1 { font-size: 15px; margin: 0 0 12px; }
+  #panel h2 { font-size: 12px; color: #a5a7ae; font-weight: 600; margin: 18px 0 6px; }
+  .buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+  button { font: inherit; color: inherit; background: #33353b; border: 0; border-radius: 6px; padding: 5px 9px; cursor: pointer; }
+  button:hover { background: #41444c; }
+  button[aria-pressed="true"] { background: #2f6fde; }
+  :focus-visible { outline: 2px solid #8ab4ff; outline-offset: 2px; }
+  .row { display: grid; grid-template-columns: 104px 1fr 44px; align-items: center; gap: 8px; margin: 5px 0; }
+  .row input { width: 100%; accent-color: #5b93f5; }
+  .row output { text-align: right; font-variant-numeric: tabular-nums; color: #a5a7ae; }
+  #stats { margin-top: 16px; color: #a5a7ae; font-variant-numeric: tabular-nums; }
+  #stage { flex: 1; min-width: 0; height: 100vh; display: grid; place-items: center; }
+  #device { position: relative; overflow: hidden; background: #000; }
+  .phone #device { height: min(94vh, 852px); aspect-ratio: 393 / 852; border-radius: 48px; }
+  .wide #device { width: 100%; height: 100%; }
+  canvas { position: absolute; inset: 0; width: 100% !important; height: 100% !important; display: block; }
+  #cards { position: absolute; inset: 0; padding: 64px 12px 24px; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; gap: 18px; }
+  .wide #cards { max-width: 560px; margin: 0 auto; }
+  /* Approximates SwiftUI's .regularMaterial, which the app's cards use. */
+  .card { border-radius: 15px; padding: 16px; flex: none; backdrop-filter: blur(30px) saturate(1.7); }
+  .dark .card { background: rgb(36 36 40 / .62); color: #fff; }
+  .light .card { background: rgb(246 246 248 / .68); color: #000; }
+  .dark .dim { color: rgb(235 235 245 / .68); }
+  .light .dim { color: rgb(50 50 58 / .78); }
+  .temp { font: 700 38px/1.2 ui-rounded, -apple-system, sans-serif; }
+  .hours { display: flex; justify-content: space-between; text-align: center; }
+  .day { display: flex; justify-content: space-between; padding: 7px 0; }
+  .nocards #cards { display: none; }
+  .bare #panel { display: none; }
+  .bare.phone #device { height: 100vh; border-radius: 0; }
+  #error { position: absolute; inset: auto 12px 12px; background: #7a1f1f; padding: 10px; border-radius: 8px; white-space: pre-wrap; display: none; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }
+</script>
+</head>
+<body class="phone dark">
+<aside id="panel">
+  <h1>Weather background prototype</h1>
+  <h2>Condition</h2><div class="buttons" id="conditions"></div>
+  <h2>Place</h2><div class="buttons" id="places"></div>
+  <h2>Time</h2><div id="timeRows"></div>
+  <h2>Scene values</h2><div id="sceneRows"></div>
+  <h2>Presentation</h2><div id="lookRows"></div>
+  <div class="buttons" style="margin-top:8px">
+    <button id="tCards">Cards</button><button id="tDark">Dark mode</button>
+    <button id="tWide">Wide</button><button id="tStill">Still</button>
+  </div>
+  <div id="stats"></div>
+</aside>
+<main id="stage"><div id="device">
+  <canvas id="gl"></canvas>
+  <div id="cards">
+    <section class="card">
+      <div class="dim" id="cPlace"></div>
+      <div class="temp" id="cTemp"></div>
+      <div style="font-size:19px" id="cCond"></div>
+      <div class="dim" style="margin-top:6px;font-size:15px;line-height:1.7">Feels like: <span id="cFeels"></span><br><span id="cWind"></span><br>Humidity: 64%<br>UV Index: 2 (Low)</div>
+    </section>
+    <section class="card"><div class="hours" id="cHours"></div></section>
+    <section class="card" id="cDays"></section>
+  </div>
+  <div id="error" role="alert"></div>
+</div></main>
+
+<script type="module">
+import * as THREE from 'three';
+
+// ───────────────────────── Pure core (would become Swift in WeatherCore) ─────────────────────────
+
+/** Scene values per condition. Everything is 0…1 except wind (m/s). */
+const CONDITIONS = {
+  clear:    { label: 'Clear',         cover: .10, dark: .00, fog: .04, rain: 0,   snow: 0,   storm: 0,  wind: 2,  temp: 22 },
+  partly:   { label: 'Partly cloudy', cover: .46, dark: .10, fog: .06, rain: 0,   snow: 0,   storm: 0,  wind: 4,  temp: 19 },
+  overcast: { label: 'Cloudy',        cover: .88, dark: .40, fog: .16, rain: 0,   snow: 0,   storm: 0,  wind: 5,  temp: 14 },
+  fog:      { label: 'Foggy',         cover: .70, dark: .20, fog: .90, rain: 0,   snow: 0,   storm: 0,  wind: 1,  temp: 9 },
+  rain:     { label: 'Rain',          cover: .92, dark: .55, fog: .32, rain: .45, snow: 0,   storm: 0,  wind: 5,  temp: 12 },
+  heavy:    { label: 'Heavy rain',    cover: 1.0, dark: .75, fog: .45, rain: 1,   snow: 0,   storm: 0,  wind: 9,  temp: 11 },
+  storm:    { label: 'Thunderstorm',  cover: .96, dark: .95, fog: .30, rain: .8,  snow: 0,   storm: 1,  wind: 11, temp: 18 },
+  snow:     { label: 'Snow',          cover: .90, dark: .30, fog: .42, rain: 0,   snow: .5,  storm: 0,  wind: 3,  temp: -4 },
+  blizzard: { label: 'Blizzard',      cover: 1.0, dark: .45, fog: .80, rain: 0,   snow: 1,   storm: 0,  wind: 16, temp: -11 },
+};
+
+/** `biome` is the slot for the later per-place scenery. Only 'sky' is drawn today. */
+const PLACES = {
+  toronto:   { label: 'Toronto',   lat: 43.7,  biome: 'sky' },
+  reykjavik: { label: 'Reykjavik', lat: 64.1,  biome: 'sky' },
+  singapore: { label: 'Singapore', lat: 1.35,  biome: 'sky' },
+  sydney:    { label: 'Sydney',    lat: -33.9, biome: 'sky' },
+};
+
+const RAD = Math.PI / 180;
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+const mix = (a, b, t) => a + (b - a) * t;
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+
+/** Sun elevation in degrees from latitude, day of year and local solar hour. */
+function sunElevation(lat, day, hour) {
+  const decl = -23.44 * RAD * Math.cos(2 * Math.PI * (day + 10) / 365);
+  const h = (hour - 12) * 15 * RAD;
+  return Math.asin(Math.sin(lat * RAD) * Math.sin(decl) + Math.cos(lat * RAD) * Math.cos(decl) * Math.cos(h)) / RAD;
+}
+
+/** Direction for the camera's frame. The camera pans so a low sun stays in view: it rises on the
+ *  left and sets on the right. Azimuth is artistic; elevation is real. */
+function direction(elevation, hourAngle) {
+  const az = clamp(hourAngle / 90, -1, 1) * 9 * RAD, el = elevation * RAD;
+  return new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el));
+}
+
+/** Sunlight colour left after crossing the atmosphere; matches the shader's coefficients. */
+function transmittance(elevation) {
+  const el = Math.max(elevation, -1.5);
+  const airmass = 1 / (Math.sin(Math.max(el, 0) * RAD) + 0.15 * Math.pow(Math.max(el, 0) + 3.885, -1.253));
+  const tau = [0.0464 + 0.0053 + 0.010, 0.108 + 0.0053 + 0.028, 0.265 + 0.0053 + 0.0013];
+  const fade = smooth(-3, 1.5, elevation);
+  return tau.map(t => Math.exp(-t * airmass) * fade);
+}
+
+/** Everything the renderer needs, as one plain value. This is the contract for the Metal port. */
+function sceneValues(s) {
+  const lat = PLACES[s.place].lat;
+  const elevation = sunElevation(lat, s.day, s.hour);
+  // Simplification: the moon is always full, opposite the sun.
+  const night = smooth(-4, -10, elevation);
+  const moonElevation = clamp(-elevation, 0, 38);
+  const hourAngle = (s.hour - 12) * 15;
+  const moonHour = s.hour < 12 ? s.hour * 15 : (s.hour - 24) * 15;
+  const sun = transmittance(elevation).map(c => c * 20);
+  const moon = [0.60, 0.74, 1.0].map(c => c * 0.10 * night);
+  return {
+    elevation, night,
+    sunDir: direction(elevation, hourAngle),
+    moonDir: direction(moonElevation, moonHour),
+    lightDir: night > 0.5 ? direction(moonElevation, moonHour) : direction(Math.max(elevation, 1), hourAngle),
+    lightColor: night > 0.5 ? moon : sun,
+    // Eyes adapt: brighten dusk and night, but leave night darker than day.
+    exposure: Math.exp(mix(Math.log(0.16), Math.log(5.0), smooth(14, -11, elevation))),
+    cover: s.cover, dark: s.dark, fog: s.fog, rain: s.rain, snow: s.snow, storm: s.storm, wind: s.wind,
+    biome: PLACES[s.place].biome,
+  };
+}
+
+// ───────────────────────── Shaders (pure functions of uniforms; port to MSL) ─────────────────────────
+
+const COMMON = /* glsl */`
+precision highp float; precision highp sampler3D;
+in vec2 vUv; out vec4 outColor;
+uniform float uAspect;
+const float PI = 3.14159265;
+const float FOV = 0.5774;           // tan(60° / 2)
+const float PITCH = 0.42;           // looking up ~24°, horizon near the bottom edge
+vec3 rayDir(vec2 uv) {
+  vec2 p = (uv * 2.0 - 1.0) * FOV * vec2(uAspect, 1.0);
+  float c = cos(PITCH), s = sin(PITCH);
+  return normalize(vec3(p.x, p.y * c + s, c - p.y * s));
+}
+float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+vec3 hash3(vec2 p) { vec3 q = fract(vec3(p.xyx) * vec3(.1031, .1030, .0973)); q += dot(q, q.yxz + 33.33); return fract((q.xxy + q.yzz) * q.zyx); }
+`;
+
+const VERT = /* glsl */`out vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }`;
+
+/** Tiling 3D noise, baked once. r: billowy base, g: fine detail, b: smooth low-frequency. */
+const NOISE = COMMON + /* glsl */`
+uniform float uSlice;
+vec3 h33(vec3 p) { p = fract(p * vec3(.1031, .1030, .0973)); p += dot(p, p.yxz + 33.33); return fract((p.xxy + p.yxx) * p.zyx); }
+float worley(vec3 p, float n) {
+  p *= n; vec3 i = floor(p), f = fract(p); float d = 1.;
+  for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) for (int z = -1; z <= 1; z++) {
+    vec3 o = vec3(x, y, z); vec3 r = o + h33(mod(i + o, n) + n * 7.) - f; d = min(d, dot(r, r));
+  }
+  return 1. - sqrt(d);
+}
+float grad(vec3 i, vec3 f, vec3 o, float n) { return dot(h33(mod(i + o, n) + n * 3.) * 2. - 1., f - o); }
+float perlin(vec3 p, float n) {
+  p *= n; vec3 i = floor(p), f = fract(p), u = f*f*f*(f*(f*6.-15.)+10.); vec2 e = vec2(0, 1);
+  return mix(mix(mix(grad(i,f,e.xxx,n), grad(i,f,e.yxx,n), u.x), mix(grad(i,f,e.xyx,n), grad(i,f,e.yyx,n), u.x), u.y),
+             mix(mix(grad(i,f,e.xxy,n), grad(i,f,e.yxy,n), u.x), mix(grad(i,f,e.xyy,n), grad(i,f,e.yyy,n), u.x), u.y), u.z);
+}
+float fbm(vec3 p, float n) { return (perlin(p,n) + .5*perlin(p,n*2.) + .25*perlin(p,n*4.) + .125*perlin(p,n*8.)) * .75 + .5; }
+void main() {
+  vec3 p = vec3(vUv, uSlice);
+  float w = worley(p, 4.) * .6 + worley(p, 8.) * .28 + worley(p, 16.) * .12;
+  float base = clamp(mix(fbm(p, 4.), w, .55), 0., 1.);
+  float detail = worley(p, 6.) * .55 + worley(p, 12.) * .3 + worley(p, 24.) * .15;
+  outColor = vec4(base, detail, clamp(fbm(p, 2.), 0., 1.), 1.);
+}`;
+
+/** Single-scattering atmosphere in screen space. Very smooth, so it renders tiny. */
+const SKY = COMMON + /* glsl */`
+uniform vec3 uSunDir; uniform float uNight, uHaze;
+const float RE = 6360., RA = 6430.;
+const vec3 BR = vec3(5.8e-3, 13.5e-3, 33.1e-3), BO = vec3(.65e-3, 1.88e-3, .085e-3);
+float hit(vec3 o, vec3 d, float r) { float b = dot(o, d), c = dot(o, o) - r*r, h = b*b - c; return h < 0. ? -1. : -b + sqrt(h); }
+bool ground(vec3 o, vec3 d) { float b = dot(o, d), c = dot(o, o) - RE*RE; return b < 0. && b*b - c > 0.; }
+vec3 dens(vec3 p) { float h = max(length(p) - RE, 0.); return vec3(exp(-h/8.), exp(-h/1.2), max(0., 1. - abs(h - 25.)/15.)); }
+void main() {
+  vec3 d = rayDir(vUv); d.y = max(d.y, .004); d = normalize(d);
+  float bm = 4e-3 * (1. + 2. * uHaze);
+  vec3 o = vec3(0., RE + .3, 0.); float len = hit(o, d, RA);
+  float mu = dot(d, uSunDir);
+  float pr = 3./(16.*PI)*(1.+mu*mu), g = .78;
+  float pm = 3./(8.*PI)*((1.-g*g)*(1.+mu*mu))/((2.+g*g)*pow(1.+g*g-2.*g*mu, 1.5));
+  vec3 od = vec3(0.), R = vec3(0.), M = vec3(0.), I = vec3(0.); float prev = 0.;
+  for (int i = 0; i < 24; i++) {
+    float t = len * pow((float(i) + 1.) / 24., 2.), dt = t - prev; vec3 p = o + d * (prev + dt * .5); prev = t;
+    vec3 dn = dens(p) * dt; od += dn;
+    vec3 ol = vec3(0.); float vis = ground(p, uSunDir) ? 0. : 1.;
+    float ll = hit(p, uSunDir, RA) / 8.;
+    for (int j = 0; j < 8; j++) ol += dens(p + uSunDir * ll * (float(j) + .5)) * ll;
+    vec3 tauV = BR*od.x + bm*1.1*od.y + BO*od.z, tauL = BR*ol.x + bm*1.1*ol.y + BO*ol.z;
+    vec3 a = exp(-(tauV + tauL)) * vis;
+    R += a * dn.x; M += a * dn.y;
+    // Cheap stand-in for multiple scattering; keeps twilight and the horizon from going black.
+    I += exp(-tauV*.6 - tauL*.35) * mix(.25, 1., vis) * dn.x * smoothstep(-.2, .12, uSunDir.y);
+  }
+  vec3 col = 20. * (R*BR*pr + M*bm*pm + I*BR*.045);
+  // Single scattering leaves a green cast at the horizon by day; real skies whiten there.
+  float whiten = smoothstep(.10, .45, uSunDir.y) * exp(-max(d.y, 0.) * 5.);
+  col = mix(col, dot(col, vec3(.25, .5, .25)) * vec3(.90, 1., 1.14), whiten * .9);
+  float low = smoothstep(.17, .02, uSunDir.y) * exp(-max(d.y, 0.) * 5.);   // dust reddens a low sun's horizon
+  col *= mix(vec3(1.), vec3(1.0, .60, .30), low);
+  float up = clamp(d.y, 0., 1.);
+  col += uNight * mix(vec3(.0085, .0115, .020), vec3(.0022, .0038, .0095), pow(up, .5));  // airglow + distant towns
+  outColor = vec4(col, 1.);
+}`;
+
+/** Raymarched cloud layer, half resolution, accumulated over frames. rgb: light, a: transmittance. */
+const CLOUDS = COMMON + /* glsl */`
+uniform sampler3D uNoise; uniform sampler2D uSky, uPrev;
+uniform vec3 uLightDir, uLightColor; uniform vec2 uDrift;
+uniform float uCover, uDark, uBlend, uFrame, uSnow;
+const float H0 = 1.3; const int N = 56;
+float thick() { return mix(1.1, 2.3, max(uDark, uCover * .4)); }
+float density(vec3 p, bool fine) {
+  float h = (p.y - H0) / thick(); if (h < 0. || h > 1.) return 0.;
+  vec3 q = p + vec3(uDrift.x, 0., uDrift.y);
+  float region = texture(uNoise, vec3(q.xz * .055, .37)).b;
+  float base = texture(uNoise, q * vec3(.21, .30, .21)).r;
+  float n = smoothstep(.22, .74, base) * .68 + smoothstep(.25, .75, region) * .32;
+  // Broken cloud has rounded tops; a full deck is flat and fills the layer.
+  float deck = smoothstep(.6, .95, uCover);
+  float shape = smoothstep(0., mix(.10, .04, deck), h) * mix(smoothstep(1., .25, h), smoothstep(1., .7, h), deck);
+  float cut = mix(.86, .02, pow(uCover, .8));
+  float d = clamp((n * mix(shape, 1., deck * .3) - cut) / .42, 0., 1.) * shape;
+  if (fine && d > 0.) {
+    float e = texture(uNoise, q * vec3(.83, .95, .83) + vec3(0., uDrift.x * .05, 0.)).g;
+    e = mix(1. - e, e, clamp(h * 4., 0., 1.));      // wispy base, billowy top
+    float e2 = texture(uNoise, q * 2.3).g;
+    d = clamp((d - (1. - d) * (1. - e * .7 - e2 * .3) * mix(1.15, .6, deck)) * 1.5, 0., 1.);
+  }
+  return d;
+}
+float hg(float mu, float g) { return (1.-g*g) / (4.*PI*pow(1.+g*g-2.*g*mu, 1.5)); }
+void main() {
+  vec3 d = rayDir(vUv); vec4 result = vec4(0., 0., 0., 1.);
+  if (d.y > .012 && uCover > .01) {
+    float T = thick(), t0 = H0 / d.y, len = min(T / d.y, 14.), dt = len / float(N);
+    float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))) + uFrame * .61803399);
+    float mu = dot(d, uLightDir), sigma = mix(13., 24., uDark);
+    vec3 zen = textureLod(uSky, vec2(.5, .97), 0.).rgb, hor = textureLod(uSky, vec2(.5, .2), 0.).rgb;
+    vec3 skyAmb = mix(hor, zen, .45) * 1.25;
+    // Diffuse daylight that a thick deck still passes down to its base.
+    vec3 deckLight = uLightColor * max(uLightDir.y, .03) * .055 * mix(1., .30, uDark);
+    deckLight = mix(vec3(dot(deckLight, vec3(.3, .5, .2))), deckLight, .55);
+    // The deck's thickness varies, so its underside is mottled rather than flat grey.
+    vec3 q0 = d * (t0 + dt * 4.) + vec3(uDrift.x, 0., uDrift.y);
+    float mottle = texture(uNoise, vec3(q0.x * .24, .61, q0.z * .17)).r * .65 + texture(uNoise, vec3(q0.x * .71, .13, q0.z * .5)).b * .35;
+    deckLight *= mix(.35, 1.9, smoothstep(.68, .30, mottle));
+    float trans = 1.; vec3 L = vec3(0.); float depth = 0., wsum = 0.;
+    for (int i = 0; i < N; i++) {
+      float t = t0 + (float(i) + jitter) * dt; vec3 p = d * t; float c = density(p, true);
+      if (c > .003) {
+        float od = 0., ls = .09;
+        for (int j = 0; j < 5; j++) { od += density(p + uLightDir * ls * (float(j) * float(j) * .55 + .5), j < 2) * ls * (float(j) + .6); }
+        od *= sigma;
+        vec3 direct = vec3(0.); float a = 1., b = 1., g = 1.;
+        for (int k = 0; k < 4; k++) {   // octaves approximate multiple scattering
+          direct += b * mix(hg(mu, .72 * g), hg(mu, -.22 * g), .38) * exp(-od * a);
+          a *= .38; b *= .58; g *= .5;
+        }
+        float h = clamp((p.y - H0) / T, 0., 1.);
+        vec3 amb = skyAmb * mix(.30, 1., h) * mix(1., .42, uDark * (1. - h)) + deckLight * mix(1.35, .55, c);
+        float st = exp(-sigma * c * dt);
+        vec3 S = uLightColor * direct * .95 + amb;
+        L += trans * (1. - st) * S; depth += trans * (1. - st) * t; wsum += trans * (1. - st);
+        trans *= st; if (trans < .01) { trans = 0.; break; }
+      }
+    }
+    // Aerial perspective: distant cloud dissolves into the sky behind it.
+    if (wsum > 0.) {
+      float keep = exp(-pow(depth / wsum / 21., 1.6));
+      result = vec4(L * keep, mix(1., trans, keep));
+    }
+  }
+  outColor = mix(textureLod(uPrev, vUv, 0.), result, uBlend);
+}`;
+
+/** Sky + clouds + stars, sun, fog, falling rain and snow, lightning. Linear HDR. */
+const SCENE = COMMON + /* glsl */`
+uniform sampler2D uSky, uClouds; uniform sampler3D uNoise;
+uniform vec3 uSunDir, uMoonDir, uLightColor; uniform vec2 uDrift, uFlashPos;
+uniform float uTime, uNight, uFog, uRain, uSnow, uWind, uFlash, uDark, uCover, uExposure;
+
+// Biome slot: a later version returns premultiplied scenery here (rgb, a = coverage).
+vec4 biome(vec2 uv, vec3 dir) { return vec4(0.); }
+
+float streaks(vec2 uv, float scale, float speed, float slant, float amount, float seed) {
+  vec2 p = vec2(uv.x * uAspect + uv.y * slant, uv.y) * vec2(scale, scale * .055);
+  float col = floor(p.x); float r = hash(vec2(col, seed));
+  p.y += uTime * speed * (.8 + .4 * r) + r * 31.;
+  vec3 h = hash3(vec2(col, floor(p.y) + seed * 17.));
+  if (h.x > amount) return 0.;
+  vec2 f = fract(p); float len = mix(.25, .6, h.y);
+  float x = abs(f.x - mix(.25, .75, h.z));
+  float y = smoothstep(0., len * .7, f.y) * smoothstep(len, len * .75, f.y);
+  return smoothstep(.13, .0, x) * y * mix(.4, 1., h.y);
+}
+float flakes(vec2 uv, float scale, float speed, float drift, float amount, float soft, float seed) {
+  vec2 p = vec2(uv.x * uAspect, uv.y) * scale; float sum = 0.;
+  p += vec2(-drift * uTime, uTime * speed);
+  p.x += sin(uv.y * 5. + uTime * .5 + seed) * .25;
+  vec2 id = floor(p);
+  for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) {
+    vec2 c = id + vec2(x, y); vec3 h = hash3(c + seed * 57.);
+    if (h.z > amount) continue;
+    vec2 q = c + .2 + .6 * h.xy + .16 * vec2(sin(uTime * (.6 + h.x) + h.y * 6.3), cos(uTime * (.5 + h.y))) - p;
+    q.x += q.y * drift / max(speed, .1) * .25;
+    float r = mix(.05, .13, hash(c + seed));
+    sum += smoothstep(r * (1. + soft), r * (1. - soft * .9), length(q)) * mix(.45, 1., h.x);
+  }
+  return sum;
+}
+void main() {
+  vec3 d = rayDir(vUv);
+  vec3 sky = textureLod(uSky, vUv, 0.).rgb;
+  vec4 cl = textureLod(uClouds, vUv, 0.);
+  float moonSeen = pow(cl.a, 1.5) * smoothstep(.95, .6, uCover);
+  // Stars, in direction space so they hold still.
+  if (uNight > .01) {
+    vec2 sp = d.xy / (1. + d.z) * 190.; vec3 h = hash3(floor(sp));
+    float star = step(.965, h.x) * smoothstep(.16, .0, length(fract(sp) - .3 - .4 * h.yz)) * pow(h.y, 3.);
+    sky += star * uNight * .30 * smoothstep(.02, .45, d.y) * (.85 + .15 * sin(uTime * (1. + 3. * h.z) + h.x * 90.)) * mix(vec3(1., .85, .7), vec3(.75, .87, 1.), h.z);
+    float m = acos(clamp(dot(d, uMoonDir), -1., 1.));
+    float mare = texture(uNoise, vec3((d.xy - uMoonDir.xy) * 9. + .3, .2)).b;
+    sky += uNight * vec3(.85, .92, 1.) * moonSeen * (smoothstep(.0215, .0195, m) * mix(.16, .42, smoothstep(.3, .7, mare)) + .010 * exp(-m * 11.));
+  }
+  float seen = pow(cl.a, 5.) * smoothstep(.95, .6, uCover);   // discs vanish behind cloud
+  float s = acos(clamp(dot(d, uSunDir), -1., 1.));
+  sky += uLightColor * (1. - uNight) * smoothstep(-.03, .01, uSunDir.y) * seen * (smoothstep(.0125, .0095, s) * 3. + .10 * exp(-s * 26.));
+  vec3 col = sky * cl.a + cl.rgb;
+
+  // Lightning lights the cloud from inside; structure comes from the cloud itself.
+  float fd = length((vUv - uFlashPos) * vec2(uAspect, .8));
+  col += uFlash * vec3(.62, .72, 1.) * (1. - cl.a) * (exp(-fd * fd * 9.) + .10) * (.25 + 2.2 * dot(cl.rgb, vec3(.33)) * uExposure) / uExposure;
+
+  // Scattered light between here and the clouds.
+  vec3 horizon = textureLod(uSky, vec2(.5, .14), 0.).rgb;
+  float lum = dot(horizon, vec3(.3, .5, .2));
+  vec3 deck = textureLod(uClouds, vec2(.5, .55), 0.).rgb;
+  vec3 air = mix(horizon, vec3(lum) * vec3(.93, .98, 1.05), smoothstep(.3, .9, uCover) * .8);
+  air *= mix(1., .34, smoothstep(.55, 1., uCover) * (.45 + .55 * uDark));
+  float wisps = texture(uNoise, vec3(vUv.x * uAspect * .32 + uDrift.x * .22, vUv.y * .5, uTime * .006)).b;
+  float amount = uFog * mix(1., .55 + .9 * wisps, uFog);
+  float f = 1. - exp(-amount * amount * 1.5 / (max(d.y, 0.) + .10) - amount * .18);
+  col = mix(col, air, clamp(f, 0., 1.));
+
+  vec4 land = biome(vUv, d); col = col * (1. - land.a) + land.rgb;
+
+  float slant = -uWind * .022;
+  if (uRain > .01) {
+    float r = streaks(vUv, 34., 1.9, slant, uRain * .55, 1.) * .55 + streaks(vUv, 62., 2.5, slant, uRain * .65, 2.) * .36 + streaks(vUv, 110., 3.2, slant, uRain * .75, 3.) * .22;
+    col += r * (air * .75 + col * .35);
+  }
+  if (uSnow > .01) {
+    float w = uWind * .11;
+    float sn = flakes(vUv, 38., 2.6, w * 3.0, uSnow * .8, .35, 1.) * .35 + flakes(vUv, 21., 1.9, w * 2.2, uSnow * .7, .35, 2.) * .5
+             + flakes(vUv, 11., 1.3, w * 1.5, uSnow * .5, .6, 3.) * .5 + flakes(vUv, 5., .8, w, uSnow * .25, .95, 4.) * .28;
+    vec3 lit = air * 1.25 + col * .35;
+    col = mix(col, lit * 1.25, clamp(sn, 0., .9));
+  }
+  outColor = vec4(max(col, 0.), 1.);
+}`;
+
+/** Rain on glass, calming, tone mapping, grain. Output is sRGB. */
+const FINISH = COMMON + /* glsl */`
+uniform sampler2D uScene; uniform vec2 uRes;
+uniform float uTime, uGlass, uCalm, uExposure, uDim, uMaxLod;
+// Height of water on the glass (x) and how much a trail wiped the mist (y).
+vec2 water(vec2 uv) {
+  float height = 0., wiped = 0.;
+  for (int k = 0; k < 2; k++) {        // still beads that swell and dry
+    float sc = k == 0 ? 11. : 34.; vec2 p = uv * sc + float(k) * 7.3, id = floor(p); vec3 h = hash3(id + float(k) * 91.);
+    float life = fract(h.z + uTime * .035 * (.5 + h.x)); float on = step(fract(h.y * 5.3), uGlass * .6) * smoothstep(0., .08, life) * smoothstep(1., .55, life);
+    vec2 q = fract(p) - .3 - .4 * h.xy; q.y *= .88; float r = mix(.05, .27, pow(fract(h.x * 7.7), 3.)) * on;
+    height += r > .01 ? sqrt(max(0., 1. - dot(q, q) / (r * r))) * r / sc : 0.;
+  }
+  for (int k = 0; k < 2; k++) {        // drops that gather and run
+    float sc = k == 0 ? 6. : 10.; vec2 p = uv * sc; float col = floor(p.x); vec3 h = hash3(vec2(col, 5. + float(k) * 13.));
+    float cellH = 5.5; float tt = uTime * mix(.10, .24, h.x) * (.6 + uGlass) + h.y * 20.;
+    // Stick, then slip.
+    float y = p.y / cellH + floor(tt) * .37 + h.z; float row = floor(y); vec3 g = hash3(vec2(col + row * 3.1, floor(tt) + float(k)));
+    if (g.x > uGlass * .62) continue;
+    float t = fract(tt); float fall = 1. - (t + .10 * sin(t * 18.85)) ; float fy = fract(y);
+    float wob = .5 + .22 * (g.y - .5) + .07 * sin(p.y * 2.3 + g.z * 6.) + .035 * sin(p.y * 6.1);
+    vec2 q = vec2(fract(p.x) - wob, (fy - fall) * cellH);
+    float r = mix(.13, .22, g.y); vec2 e = vec2(q.x, q.y * (q.y > 0. ? .62 : .95));
+    float edge = smoothstep(0., .06, t) * smoothstep(1., .92, t);
+    height += sqrt(max(0., 1. - dot(e, e) / (r * r))) * r / sc * edge;
+    float behind = step(0., q.y) * smoothstep(3.2, .0, q.y);
+    wiped = max(wiped, smoothstep(r * .85, r * .45, abs(q.x)) * behind * edge);
+    // Beads left in the trail.
+    float by = p.y * 3.2; vec2 b = vec2(q.x, (fract(by) - .5) / 3.2); float br = .075 * hash(vec2(floor(by), col)) * behind * edge;
+    height += br > .01 ? sqrt(max(0., 1. - dot(b, b) / (br * br))) * br / sc : 0.;
+  }
+  return vec2(height, wiped);
+}
+vec3 blurred(vec2 uv, float lod) {
+  if (lod < .3) return textureLod(uScene, uv, 0.).rgb;
+  float a = hash(gl_FragCoord.xy) * 6.283; vec3 s = vec3(0.); float r = exp2(lod);
+  for (int i = 0; i < 10; i++) { float t = a + float(i) * 2.39996; s += textureLod(uScene, uv + vec2(cos(t), sin(t)) * sqrt((float(i) + .5) / 10.) * r * 1.3 / uRes, lod - .7).rgb; }
+  return s / 10.;
+}
+vec3 aces(vec3 x) { return clamp((x * (2.51*x + .03)) / (x * (2.43*x + .59) + .14), 0., 1.); }
+void main() {
+  vec2 uv = vUv, off = vec2(0.); float lod = 0., rim = 0., body = 0.; vec2 lens = vec2(0.);
+  if (uGlass > .01) {
+    vec2 p = vec2(uv.x * uAspect, uv.y) * 1.25; vec2 w = water(p); float e = .0007;
+    vec2 n = vec2(water(p + vec2(e, 0.)).x - w.x, water(p + vec2(0., e)).x - w.x) / e;
+    float wet = smoothstep(.0, .0012, w.x);
+    vec2 rho = -n / sqrt(1. + dot(n, n));     // 0 at a drop's centre, 1 at its edge
+    off = -rho * vec2(.20, .14) * wet;
+    lod = mix(mix(0., 4.6, smoothstep(0., .5, uGlass)), 1.0, max(wet, w.y * .75));
+    body = wet; lens = rho;
+    rim = smoothstep(.72, 1., length(rho)) * .38;
+  }
+  vec3 col = blurred(clamp(uv + off, .002, .998), lod);
+  // A drop is a tiny fisheye: it shows the bright sky at its foot and the dark ground at its head.
+  vec3 around = textureLod(uScene, vec2(.5, .6), uMaxLod - 1.).rgb;
+  float flip = clamp(lens.y * .5 + .5, 0., 1.);
+  vec3 inside = mix(col, around, .5) * mix(1.55, .50, smoothstep(.10, .95, flip));
+  float glint = smoothstep(.30, .0, length(lens - vec2(-.38, .48)));
+  col = mix(col, inside * (1. - rim) + around * glint * 1.6, body);
+  // Calm: pull towards the scene's own soft average so the background stays behind the cards.
+  vec3 soft = textureLod(uScene, uv, uMaxLod - 2.).rgb;
+  col = mix(col, soft, uCalm * .55);
+  col = aces(col * uExposure * uDim);
+  col = mix(vec3(dot(col, vec3(.2126, .7152, .0722))), col, 1. - uCalm * .25);
+  col = mix(12.92 * col, 1.055 * pow(col, vec3(1. / 2.4)) - .055, step(.0031308, col));
+  col += (hash(gl_FragCoord.xy + fract(uTime) * 61.) - .5) * .014;   // hides banding
+  outColor = vec4(col, 1.);
+}`;
+
+// ───────────────────────── Renderer shell ─────────────────────────
+
+const $ = id => document.getElementById(id);
+const showError = message => { $('error').style.display = 'block'; $('error').textContent += message + '\n'; };
+window.addEventListener('error', e => showError(e.message));
+
+const params = new URLSearchParams(location.hash.slice(1));
+const state = { condition: 'partly', place: 'toronto', day: 172, hour: 15, calm: .35, glass: 1, scale: .5, cards: 1, darkMode: 1, wide: 0,
+  still: matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : 0, ...CONDITIONS.partly };
+function applyCondition(key) { const { label, temp, ...values } = CONDITIONS[key]; Object.assign(state, values, { condition: key }); }
+if (CONDITIONS[params.get('condition')]) applyCondition(params.get('condition'));
+if (PLACES[params.get('place')]) state.place = params.get('place');
+for (const [k, v] of params) if (typeof state[k] === 'number' && v !== '' && Number.isFinite(+v)) state[k] = +v;
+if (params.get('bare') === '1') document.body.classList.add('bare');
+
+const renderer = new THREE.WebGLRenderer({ canvas: $('gl'), antialias: false, preserveDrawingBuffer: true, powerPreference: 'low-power' });
+renderer.autoClear = false;
+renderer.debug.onShaderError = (gl, program, vs, fs) => showError(gl.getShaderInfoLog(fs) || gl.getProgramInfoLog(program));
+
+const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2)); quad.frustumCulled = false;
+const stageScene = new THREE.Scene().add(quad);
+const pass = (fragmentShader, names) => new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: VERT, fragmentShader,
+  uniforms: Object.fromEntries(['uAspect', ...names].map(n => [n, U[n] ??= { value: 0 }])), depthTest: false, depthWrite: false });
+const U = {};   // one shared uniform table
+const draw = (material, target, layer = 0) => { quad.material = material; renderer.setRenderTarget(target, layer); renderer.render(stageScene, camera); };
+
+const SIZE = 128;
+const noiseTarget = new THREE.WebGL3DRenderTarget(SIZE, SIZE, SIZE, { depthBuffer: false });
+// The 3D target builds its own texture and ignores filter options, so set them here.
+noiseTarget.texture.minFilter = noiseTarget.texture.magFilter = THREE.LinearFilter;
+for (const axis of ['wrapS', 'wrapT', 'wrapR']) noiseTarget.texture[axis] = THREE.RepeatWrapping;
+const noisePass = pass(NOISE, ['uSlice']);
+for (let z = 0; z < SIZE; z++) { U.uSlice.value = (z + .5) / SIZE; draw(noisePass, noiseTarget, z); }
+
+const hdr = { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter };
+const skyTarget = new THREE.WebGLRenderTarget(96, 192, hdr);
+let cloudA = new THREE.WebGLRenderTarget(1, 1, hdr), cloudB = new THREE.WebGLRenderTarget(1, 1, hdr);
+const sceneTarget = new THREE.WebGLRenderTarget(1, 1, { ...hdr, minFilter: THREE.LinearMipmapLinearFilter, generateMipmaps: true });
+
+const skyPass = pass(SKY, ['uSunDir', 'uNight', 'uHaze']);
+const cloudPass = pass(CLOUDS, ['uNoise', 'uSky', 'uPrev', 'uLightDir', 'uLightColor', 'uDrift', 'uCover', 'uDark', 'uBlend', 'uFrame', 'uSnow']);
+const scenePass = pass(SCENE, ['uSky', 'uClouds', 'uNoise', 'uSunDir', 'uMoonDir', 'uLightColor', 'uDrift', 'uFlashPos', 'uTime', 'uNight', 'uFog', 'uRain', 'uSnow', 'uWind', 'uFlash', 'uDark', 'uCover', 'uExposure']);
+const finishPass = pass(FINISH, ['uScene', 'uRes', 'uTime', 'uGlass', 'uCalm', 'uExposure', 'uDim', 'uMaxLod']);
+U.uNoise.value = noiseTarget.texture; U.uSky.value = skyTarget.texture; U.uScene.value = sceneTarget.texture;
+U.uDrift.value = new THREE.Vector2(); U.uFlashPos.value = new THREE.Vector2(.5, .7); U.uRes.value = new THREE.Vector2(1, 1);
+U.uLightColor.value = new THREE.Vector3();
+
+let clock = 40, frame = 0, settle = 0, skyKey = '';
+function resize() {
+  const box = $('device'), ratio = Math.min(devicePixelRatio, 2);
+  const w = Math.max(2, Math.round(box.clientWidth * ratio)), h = Math.max(2, Math.round(box.clientHeight * ratio));
+  const cw = Math.max(1, Math.round(w * state.scale)), ch = Math.max(1, Math.round(h * state.scale));
+  if (sceneTarget.width !== w || sceneTarget.height !== h) { renderer.setSize(w, h, false); sceneTarget.setSize(w, h); }
+  if (cloudA.width !== cw || cloudA.height !== ch) { cloudA.setSize(cw, ch); cloudB.setSize(cw, ch); settle = 0; }
+  U.uAspect.value = w / h; U.uRes.value.set(w, h); U.uMaxLod.value = Math.floor(Math.log2(Math.max(w, h)));
+}
+
+/** Soft double pulse, at most one strike every 7 s. Never strobes. */
+function lightning(time, strength) {
+  const slot = Math.floor(time / 7), r = Math.abs(Math.sin(slot * 127.1) * 43758.5) % 1, t = time - slot * 7 - 1 - r * 4;
+  U.uFlashPos.value.set(.15 + .7 * r, .5 + .4 * ((r * 7.3) % 1));
+  if (t < 0 || t > 1.4) return 0;
+  return strength * 1.6 * Math.min(1, t / .06) * (Math.exp(-t * 5) + .6 * Math.exp(-Math.pow((t - .42) / .12, 2)));
+}
+
+function renderFrame(dt) {
+  const v = sceneValues(state);
+  clock += dt; frame++; settle++;
+  U.uTime.value = clock; U.uFrame.value = frame % 1024;
+  U.uDrift.value.x += v.wind * dt * .0035; U.uDrift.value.y += v.wind * dt * .0012;
+  U.uSunDir.value = v.sunDir; U.uMoonDir.value = v.moonDir; U.uLightDir.value = v.lightDir; U.uLightColor.value.fromArray(v.lightColor);
+  U.uNight.value = v.night; U.uHaze.value = v.fog; U.uExposure.value = v.exposure;
+  U.uCover.value = v.cover; U.uDark.value = v.dark; U.uFog.value = v.fog; U.uRain.value = v.rain; U.uSnow.value = v.snow; U.uWind.value = v.wind;
+  U.uGlass.value = state.glass * smooth(.35, 1, v.rain); U.uCalm.value = state.calm; U.uDim.value = state.darkMode ? .72 : 1;
+  U.uFlash.value = state.still ? 0 : lightning(clock, v.storm);
+
+  const key = [v.sunDir.toArray(), v.night, v.fog, U.uAspect.value].join();
+  if (key !== skyKey) { draw(skyPass, skyTarget); skyKey = key; }
+  U.uBlend.value = Math.max(1 / settle, .07);      // plain average at first, then a slow follow
+  U.uPrev.value = cloudA.texture; draw(cloudPass, cloudB); [cloudA, cloudB] = [cloudB, cloudA];
+  U.uClouds.value = cloudA.texture; draw(scenePass, sceneTarget); draw(finishPass, null);
+  return v;
+}
+
+// ───────────────────────── Controls ─────────────────────────
+
+function changed() { settle = Math.min(settle, 3); refresh(); if (state.still) renderStill(); }
+function renderStill() { resize(); settle = 0; let v; for (let i = 0; i < 32; i++) v = renderFrame(0); stats(v, 'still'); document.body.dataset.ready = '1'; }
+
+function buttons(host, table, current, pick) {
+  for (const [key, { label }] of Object.entries(table)) {
+    const b = document.createElement('button'); b.textContent = label; b.dataset.key = key;
+    b.onclick = () => { pick(key); changed(); }; $(host).append(b);
+  }
+}
+buttons('conditions', CONDITIONS, 'condition', applyCondition);
+buttons('places', PLACES, 'place', k => { state.place = k; });
+
+const sliders = [];
+function slider(host, key, label, min, max, step, format = v => v.toFixed(2)) {
+  const row = document.createElement('label'); row.className = 'row';
+  const input = Object.assign(document.createElement('input'), { type: 'range', min, max, step }), out = document.createElement('output');
+  row.append(Object.assign(document.createElement('span'), { textContent: label }), input, out); $(host).append(row);
+  input.oninput = () => { state[key] = +input.value; changed(); };
+  sliders.push(() => { input.value = state[key]; out.textContent = format(state[key]); });
+}
+const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+slider('timeRows', 'hour', 'Solar time', 0, 24, .1, h => `${Math.floor(h) % 24}:${String(Math.floor(h % 1 * 60 + .01)).padStart(2, '0')}`);
+slider('timeRows', 'day', 'Date', 1, 365, 1, d => { const t = new Date(2025, 0, d); return `${MONTHS[t.getMonth()]} ${t.getDate()}`; });
+for (const [k, l] of [['cover', 'Cloud cover'], ['dark', 'Cloud darkness'], ['fog', 'Fog'], ['rain', 'Rain'], ['snow', 'Snow'], ['storm', 'Lightning']]) slider('sceneRows', k, l, 0, 1, .01);
+slider('sceneRows', 'wind', 'Wind (m/s)', 0, 25, .5, v => v.toFixed(1));
+slider('lookRows', 'calm', 'Calm', 0, 1, .01);
+slider('lookRows', 'glass', 'Rain on glass', 0, 1, .01);
+slider('lookRows', 'scale', 'Cloud detail', .2, 1, .05);
+for (const [id, key] of [['tCards', 'cards'], ['tDark', 'darkMode'], ['tWide', 'wide'], ['tStill', 'still']])
+  $(id).onclick = () => { state[key] = state[key] ? 0 : 1; changed(); };
+
+function refresh() {
+  sliders.forEach(f => f());
+  for (const [host, key] of [['conditions', 'condition'], ['places', 'place']])
+    for (const b of $(host).children) b.setAttribute('aria-pressed', b.dataset.key === state[key]);
+  for (const [id, key] of [['tCards', 'cards'], ['tDark', 'darkMode'], ['tWide', 'wide'], ['tStill', 'still']]) $(id).setAttribute('aria-pressed', !!state[key]);
+  const c = document.body.classList;
+  c.toggle('nocards', !state.cards); c.toggle('dark', !!state.darkMode); c.toggle('light', !state.darkMode); c.toggle('wide', !!state.wide); c.toggle('phone', !state.wide);
+  const { label, temp } = CONDITIONS[state.condition];
+  $('cPlace').textContent = PLACES[state.place].label; $('cTemp').textContent = `${temp}°C`; $('cCond').textContent = label;
+  $('cFeels').textContent = `${temp - 2}°C`; $('cWind').textContent = `Wind: ${Math.round(state.wind * 3.6)} km/h`;
+  $('cHours').replaceChildren(...[0, 1, 2, 3, 4].map(i => { const e = document.createElement('div');
+    e.innerHTML = `<div class="dim">${(Math.floor(state.hour) + i) % 24}:00</div><b>${temp + [0, 1, 0, -1, -2][i]}°</b>`; return e; }));
+  $('cDays').replaceChildren(...['Today', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((n, i) => { const e = document.createElement('div'); e.className = 'day';
+    e.innerHTML = `<span>${n}</span><span><span class="dim">${temp - 5 + i % 3}°</span> &nbsp; ${temp + 2 - i % 2}°</span>`; return e; }));
+}
+let fps = 0;
+function stats(v, mode) { $('stats').textContent = `${mode} · sun ${v.elevation.toFixed(1)}° · clouds ${cloudA.width}×${cloudA.height}`; }
+
+// 30 fps cap; the browser stops calling this when the tab is hidden.
+let last = performance.now(), statAt = 0;
+function loop(now) {
+  requestAnimationFrame(loop);
+  if (state.still || now - last < 1000 / 30 - 3) return;
+  const dt = Math.min((now - last) / 1000, .1); fps = mix(fps || 30, 1000 / (now - last), .1); last = now;
+  resize(); const v = renderFrame(dt);
+  if (now - statAt > 400) { stats(v, `${fps.toFixed(0)} fps`); statAt = now; }
+}
+addEventListener('resize', () => { if (state.still) renderStill(); });
+refresh();
+if (state.still) renderStill();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
