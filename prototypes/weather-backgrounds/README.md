@@ -95,7 +95,10 @@ shipping, confirm the second one's licence and credit it in About.
   cover and visibility can then replace the preset `cover` and `fog` values.
 - `Condition` merges flurries, snow and blizzard, so snow strength needs the raw condition or
   the precipitation intensity.
-- The plates ship as image files in the app bundle; the land shader reads the same layers.
+- The plates and biome map ship as plain image files in `SimpleWeather/Scenery/Images/`, loaded by
+  `SceneryPlate.swift`. After rebuilding any of them, run `node tools/export_app_images.mjs`. The color
+  and surface-direction layers are split into grey images there, because iOS enlarges AVIF's half-resolution
+  color in 2x2 blocks.
 - The GLSL passes become MSL in one Metal view behind the cards. Pause it when the app is inactive,
   and show a still for Reduce Motion and Low Power Mode.
 - Measure frame time and battery use on a real iPhone. Desktop frame rates say nothing about either.
