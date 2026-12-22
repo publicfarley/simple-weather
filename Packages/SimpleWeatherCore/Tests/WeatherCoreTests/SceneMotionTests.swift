@@ -154,32 +154,6 @@ struct CloudScheduleTests {
     }
 }
 
-@Suite("Supported scenes")
-struct SupportedSceneTests {
-    private static let drawn: [SceneWeather] = [
-        .clear, .partlyCloudy, .overcast, .fog, .rain, .heavyRain, .thunderstorm,
-        SceneWeather(cloudCover: 0.46, darkness: 0.1, fog: 0.06, rain: 0.45, windSpeed: 4)
-    ]
-    private static let snowy: [SceneWeather] = [
-        .snow, .blizzard, SceneWeather(cloudCover: 0.9, darkness: 0.3, fog: 0.42, rain: 0.25, snow: 0.25, windSpeed: 3)
-    ]
-
-    private func isSupported(_ weather: SceneWeather, _ biome: Biome) -> Bool {
-        SceneValues(weather: weather, latitude: 45, time: SolarTime(dayOfYear: 172, hour: 15), biome: biome).isSupported
-    }
-
-    @Test("dry weather, rain and storms are drawn where there is no sea", arguments: drawn)
-    func drawnWeather(weather: SceneWeather) {
-        for biome in [Biome.mountains, .desert, .prairie] { #expect(isSupported(weather, biome)) }
-        for biome in [Biome.coast, .city] { #expect(!isSupported(weather, biome)) }
-    }
-
-    @Test("snow is not drawn yet", arguments: snowy)
-    func snowyWeather(weather: SceneWeather) {
-        for biome in Biome.allCases { #expect(!isSupported(weather, biome)) }
-    }
-}
-
 @Suite("When clouds start again")
 struct NewCloudsTests {
     private func scene(_ weather: SceneWeather = .partlyCloudy, hour: Double = 15, biome: Biome = .mountains) -> SceneValues {

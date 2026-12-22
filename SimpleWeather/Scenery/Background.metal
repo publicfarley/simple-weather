@@ -1,7 +1,7 @@
 // The live weather background, ported from prototypes/weather-backgrounds/index.html.
 //
 // `uv` runs from the bottom left, as in the prototype. Textures store the top row first, so read them
-// through `at(uv)`. Snow and the sea are not ported yet.
+// through `at(uv)`.
 #include <metal_stdlib>
 using namespace metal;
 
@@ -19,7 +19,7 @@ constexpr sampler mirrored(filter::linear, mip_filter::linear, s_address::mirror
 struct Scene {
     float3 sunDirection, moonDirection, lightDirection, lightColor, plateWeights;
     float2 slideFrom, slideTo, drift, size, flashPosition;
-    float cloudMix, flash, night, exposure, aspect, plateSide, hasPlate, cover, dark, fog, rain, windSpeed, glass, time, calm, dimming;
+    float cloudMix, flash, night, exposure, aspect, plateSide, hasPlate, cover, dark, fog, rain, snow, windSpeed, glass, time, calm, dimming, water;     // water: 0 none, 1 beach, 2 harbor
 };
 
 /// Must match `CloudUniforms` in BackgroundRenderer.swift.
@@ -73,7 +73,7 @@ static float3 airColor(float x, constant Scene &scene, texture2d<float> skyMap) 
     return air * mix(1.0, .34, smoothstep(.55, 1.0, scene.cover) * (.45 + .55 * scene.dark));
 }
 
-static float hazePerKm(constant Scene &scene) { return .028 + scene.fog * scene.fog * 1.7 + scene.rain * .07; }
+static float hazePerKm(constant Scene &scene) { return .028 + scene.fog * scene.fog * 1.7 + scene.rain * .07 + scene.snow * .13; }
 
 // MARK: - Noise, drawn once
 
@@ -311,9 +311,16 @@ fragment float4 drawLand(Fragment in [[stage_in]], constant Scene &scene [[buffe
     float sky = more.b / .9;
     sky *= sky;
 
+    // Snow settles on what faces up and is open to the sky, and dusts leaves and ledges.
+    float settled = saturate(scene.snow * 2.4) * smoothstep(.30, .72, n.y + (hash(floor(in.uv * 900)) - .5) * .12) * smoothstep(.12, .45, sky);
+    settled = max(settled, saturate(scene.snow * 2) * .85 * smoothstep(-.35, .55, n.y) * smoothstep(.0, .22, sky)
+                  * (.6 + .8 * hash(floor(in.uv * float2(420, 700)))));
+    albedo = mix(albedo, float3(.80, .84, .90), settled);
+    gloss *= 1 - settled;
     // Rain darkens the ground and makes it shine.
-    albedo *= mix(1.0, .62, scene.rain * smoothstep(-.2, .5, n.y));
-    gloss = max(gloss, scene.rain * .30 * smoothstep(.55, .95, n.y));
+    float wet = scene.rain * (1 - settled);
+    albedo *= mix(1.0, .62, wet * smoothstep(-.2, .5, n.y));
+    gloss = max(gloss, wet * .30 * smoothstep(.55, .95, n.y));
 
     float open = 1 - .97 * smoothstep(.45, .92, scene.cover);
     float3 dome = mix(skyMap.sample(smooth, at(float2(.5, .85)), level(0)).rgb, airColor(.5, scene, skyMap),
@@ -349,11 +356,80 @@ fragment float4 drawLand(Fragment in [[stage_in]], constant Scene &scene [[buffe
 
 // MARK: - Scene
 
-/// One finished cloud picture, moved by the wind since it was drawn.
-static float4 slid(texture2d<float> picture, float2 uv, float2 slide, float aspect) {
-    float3 d = rayDirection(uv, aspect);
-    if (d.y > .02) uv = directionToUV(d * (CLOUD_BASE * 1.2 / d.y) + float3(slide.x, 0, slide.y), aspect);
+/// Where to look in a finished cloud picture, as the wind has moved it since it was drawn.
+static float2 slid(float2 uv, float3 d, float2 slide, float aspect) {
+    return d.y > .02 ? directionToUV(d * (CLOUD_BASE * 1.2 / d.y) + float3(slide.x, 0, slide.y), aspect) : uv;
+}
+
+static float4 cloudSample(texture2d<float> picture, float2 uv) {
     return picture.sample(smooth, at(clamp((uv - .5) / OVERSCAN + .5, .001, .999)), level(0));
+}
+
+/// The two cloud pictures on show, cross-faded.
+static float4 cloudsAt(float2 uv, float3 d, constant Scene &scene, texture2d<float> from, texture2d<float> to) {
+    return mix(cloudSample(from, slid(uv, d, scene.slideFrom, scene.aspect)), cloudSample(to, slid(uv, d, scene.slideTo, scene.aspect)), scene.cloudMix);
+}
+
+/// The sea below the horizon. It moves, so it is drawn every frame rather than kept with the land.
+/// `pixel` only seeds noise.
+static float3 sea(float2 uv, float3 d, float3 air, float2 pixel, constant Scene &scene, texture2d<float> skyMap,
+                  texture2d<float> cloudsFrom, texture2d<float> cloudsTo, texture2d<float> landMap, texture3d<float> noise) {
+    bool isBeach = scene.water < 1.5;
+    float eye = isBeach ? .012 : .046, scale = isBeach ? 1 : .45;       // eye height in km
+    float t = eye / max(-d.y, .0004), far = 1 / (1 + t * 1.4), foot = t * t / eye * .0006 * scale;
+    float2 p = d.xz * t * scale, slope = 0;
+    float chop = .5 + scene.windSpeed * .07, rough = .015;
+    for (int k = 0; k < 5; k++) {
+        constexpr float e = .016;
+        float f = 6 * exp2(float(k) * 1.25), a = (fract(float(k) * .618) - .5) * .7, w = (.22 + .05 * float(k)) * chop;
+        float seen = 1 / (1 + pow(foot * f * 14, 2.0));
+        rough += w * .10 * (1 - seen);      // waves too small to draw blur the reflection instead
+        if (seen < .02) continue;
+        float2 along = float2x2(cos(a), sin(a), -sin(a), cos(a)) * p;
+        float3 q = float3(along * float2(.36, 1) * f + scene.time * float2(.004, -.011) * sqrt(f), scene.time * .012 * sqrt(f) + float(k) * .3);
+        slope += w * seen * float2(noise.sample(tiling, q + float3(e, 0, 0)).b - noise.sample(tiling, q - float3(e, 0, 0)).b,
+                                   noise.sample(tiling, q + float3(0, e, 0)).b - noise.sample(tiling, q - float3(0, e, 0)).b) / e * .05;
+    }
+    slope *= mix(.40, 1.0, far);
+
+    float3 n = normalize(float3(-slope.x, 1, -slope.y)), glint = 0, reflected = 0;
+    float shoreline = isBeach ? HORIZON - .002 : directionToUV(normalize(float3(0, -.0434, 1)), scene.aspect).y;
+    for (int j = 0; j < 5; j++) {
+        float o = (float(j) - 2 + .5 * (hash(pixel + float(j)) - .5)) * .5;
+        float3 m = normalize(n + float3(o * .3, 0, o) * rough), r = reflect(d, m);
+        r.y = sqrt(r.y * r.y + .0012) + .05 * chop * (1 - far);
+        r = normalize(r);
+        if (j == 2) glint = r;
+        float2 to = clamp(directionToUV(r, scene.aspect), .01, .99);
+        float4 clouds = cloudsAt(to, rayDirection(to, scene.aspect), scene, cloudsFrom, cloudsTo);
+        float3 above = mix(skyMap.sample(smooth, at(to), level(0)).rgb * clouds.a + clouds.rgb, air, scene.fog * .7);
+        // Land and skyline mirrored in the water, smeared vertically by the waves.
+        float2 shoreAt = clamp(float2(uv.x + m.x * .10, 2 * shoreline - uv.y - m.z * .35), .003, .997);
+        float4 shore = landMap.sample(smooth, at(shoreAt), level(0));
+        reflected += (above * (1 - shore.a * .9) + shore.rgb * .9) / 5;
+    }
+    float fresnel = .02 + .75 * pow(1 - max(dot(-d, n), 0.0), 4.0);
+    float3 color = mix(float3(.012, .050, .062) * (dot(air, float3(.33)) * 1.6 + .001), reflected, fresnel);
+
+    float3 light = scene.night > .5 ? scene.moonDirection : scene.sunDirection;
+    float open = 1 - smoothstep(.4, .85, scene.cover), glitter = max(dot(glint, light), 0.0);
+    color += scene.lightColor * open * (pow(glitter, 420.0) * 1.6 + pow(glitter, 60.0) * .05) * fresnel;
+    float crest = noise.sample(tiling, float3(p * float2(9, 26) + scene.time * float2(.01, -.035), scene.time * .02)).r;
+    color = mix(color, air * 1.1, smoothstep(.74 - scene.windSpeed * .012, .84 - scene.windSpeed * .012, crest)
+                * smoothstep(5.0, 13.0, scene.windSpeed) * .7 * far);
+
+    if (isBeach) {      // sand at the viewer's feet, with a slow wash of foam
+        float edge = .060 + .0035 * sin(scene.time * .45)
+            + .010 * (noise.sample(tiling, float3(p.x * 9, .3, scene.time * .01)).b - .5) - p.y;
+        float lace = noise.sample(tiling, float3(p * 34, scene.time * .03)).r;
+        float3 sand = float3(.30, .25, .19) * (.85 + .3 * hash(floor(p * 9000))) * mix(.45, 1.0, smoothstep(.0, .008, edge))
+            * mix(1.0, .6, scene.rain);
+        sand = mix(sand, float3(.75, .79, .85), saturate(scene.snow * 2) * smoothstep(.003, .010, edge));
+        float3 beam = scene.lightColor * open * max(light.y, 0.0);
+        color = mix(color, sand * (air + beam / M_PI_F), smoothstep(-.0005, .0015, edge));
+        color = mix(color, air * 1.15 + beam * .12, (1 - smoothstep(0.0, .006, abs(edge + .002))) * smoothstep(.42, .62, lace) * .85);
+    }
+    return mix(air, color, exp(-t * hazePerKm(scene)));
 }
 
 /// One layer of falling rain.
@@ -370,13 +446,33 @@ static float streaks(float2 uv, float scale, float speed, float amount, float se
     return (1 - smoothstep(0.0, .13, x)) * y * mix(.4, 1.0, h.y);
 }
 
-/// Sky, clouds, stars, moon, sun, lightning, fog, land and rain. Linear HDR.
+/// One layer of falling snow.
+static float flakes(float2 uv, float scale, float speed, float drift, float amount, float softness, float seed, constant Scene &scene) {
+    float2 p = float2(uv.x * scene.aspect, uv.y) * scale + float2(-drift, speed) * scene.time;
+    p.x += sin(uv.y * 5 + scene.time * .5 + seed) * .25;
+    // Flakes reach less than half a cell past their own, so only the four nearest cells matter.
+    float2 cell = floor(p - .5);
+    float sum = 0;
+    for (int x = 0; x <= 1; x++) for (int y = 0; y <= 1; y++) {
+        float2 c = cell + float2(x, y);
+        float3 h = hash3(c + seed * 57);
+        if (h.z > amount) continue;
+        float2 sway = float2(sin(scene.time * (.6 + h.x) + h.y * 6.3), cos(scene.time * (.5 + h.y)));
+        float2 q = c + .2 + .6 * h.xy + .16 * sway - p;
+        q.x += q.y * drift / max(speed, .1) * .25;      // stretched along its path
+        float r = mix(.05, .13, hash(c + seed));
+        sum += (1 - smoothstep(r * (1 - softness * .9), r * (1 + softness), length(q))) * mix(.45, 1.0, h.x);
+    }
+    return sum;
+}
+
+/// Sky, clouds, stars, moon, sun, lightning, fog, sea, land, rain and snow. Linear HDR.
 fragment float4 drawScene(Fragment in [[stage_in]], constant Scene &scene [[buffer(0)]], texture2d<float> skyMap [[texture(0)]],
                           texture2d<float> cloudsFrom [[texture(1)]], texture2d<float> cloudsTo [[texture(2)]],
                           texture2d<float> landMap [[texture(3)]], texture3d<float> noise [[texture(4)]]) {
     float2 uv = in.uv;
     float3 d = rayDirection(uv, scene.aspect), sky = skyMap.sample(smooth, at(uv), level(0)).rgb;
-    float4 clouds = mix(slid(cloudsFrom, uv, scene.slideFrom, scene.aspect), slid(cloudsTo, uv, scene.slideTo, scene.aspect), scene.cloudMix);
+    float4 clouds = cloudsAt(uv, d, scene, cloudsFrom, cloudsTo);
     float broken = 1 - smoothstep(.6, .95, scene.cover);
 
     if (scene.night > .01) {
@@ -408,6 +504,9 @@ fragment float4 drawScene(Fragment in [[stage_in]], constant Scene &scene [[buff
     color = mix(color, air, saturate(1 - exp(-amount * amount * 1.5 / (max(d.y, 0.0) + .10) - amount * .18)));
 
     float4 land = landMap.sample(smooth, at(uv), level(0));
+    if (scene.water > 0 && d.y < 0 && land.a < .999) {
+        color = sea(uv, d, air, in.position.xy, scene, skyMap, cloudsFrom, cloudsTo, landMap, noise);
+    }
     color = color * (1 - land.a) + land.rgb * (1 + scene.flash * 1.2);
     // Mist in front of the land.
     color = mix(color, air, land.a * scene.fog * .35 * wisps);
@@ -416,6 +515,14 @@ fragment float4 drawScene(Fragment in [[stage_in]], constant Scene &scene [[buff
         float falling = streaks(uv, 34, 1.9, scene.rain * .55, 1, scene) * .55 + streaks(uv, 62, 2.5, scene.rain * .65, 2, scene) * .36
             + streaks(uv, 110, 3.2, scene.rain * .75, 3, scene) * .22;
         color += falling * (air * .75 + color * .35);
+    }
+    if (scene.snow > .01) {
+        float wind = scene.windSpeed * .11;
+        float falling = flakes(uv, 38, 2.6, wind * 3, scene.snow * .8, .35, 1, scene) * .35
+            + flakes(uv, 21, 1.9, wind * 2.2, scene.snow * .7, .35, 2, scene) * .5
+            + flakes(uv, 11, 1.3, wind * 1.5, scene.snow * .5, .6, 3, scene) * .5
+            + flakes(uv, 5, .8, wind, scene.snow * .25, .95, 4, scene) * .28;
+        color = mix(color, (air * 1.25 + color * .35) * 1.25, clamp(falling, 0.0, .9));
     }
     return float4(max(color, 0.0), 1);
 }

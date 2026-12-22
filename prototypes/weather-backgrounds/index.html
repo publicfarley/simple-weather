@@ -379,7 +379,8 @@ void main() {
 
   // Weather on the surface: snow settles on what faces up and is open to the sky; rain darkens and shines.
   float settle = clamp(uSnow * 2.4, 0., 1.) * smoothstep(.30, .72, n.y + (hash(floor(vUv * 900.)) - .5) * .12) * smoothstep(.12, .45, sky);
-  settle = max(settle, clamp(uSnow * 2., 0., 1.) * .85 * smoothstep(-.35, .55, n.y) * smoothstep(.0, .22, sky) * (.6 + .8 * hash(floor(vUv * vec2(420., 700.)))));   // dusting on leaves and ledges albedo = mix(albedo, vec3(.80, .84, .90), settle); gloss *= 1. - settle;
+  settle = max(settle, clamp(uSnow * 2., 0., 1.) * .85 * smoothstep(-.35, .55, n.y) * smoothstep(.0, .22, sky) * (.6 + .8 * hash(floor(vUv * vec2(420., 700.)))));   // dusting on leaves and ledges
+  albedo = mix(albedo, vec3(.80, .84, .90), settle); gloss *= 1. - settle;
   float wet = uRain * (1. - settle); albedo *= mix(1., .62, wet * smoothstep(-.2, .5, n.y)); gloss = max(gloss, wet * .30 * smoothstep(.55, .95, n.y));
 
   float open = 1. - .97 * smoothstep(.45, .92, uCover);

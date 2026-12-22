@@ -31,7 +31,7 @@ private struct ShowsSceneryKey: PreferenceKey {
 }
 
 extension View {
-    /// Shows the live weather behind this view. Weather and places that can't be drawn yet leave it plain.
+    /// Shows the live weather behind this view. It stays plain without a place, or if scenery fails to load.
     func weatherBackground(_ weather: SceneWeather, at coordinate: Coordinate?) -> some View {
         modifier(WeatherBackground(weather: weather, coordinate: coordinate))
     }
@@ -127,9 +127,8 @@ private struct WeatherBackground: ViewModifier {
     /// What should be on screen, or nil if it can't be drawn.
     private func wanted(at date: Date) -> SceneValues? {
         guard let coordinate, let biomes, renderer != nil else { return nil }
-        let values = SceneValues(weather: weather, latitude: coordinate.latitude,
-                                 time: SolarTime(date: date, longitude: coordinate.longitude), biome: biomes.biome(at: coordinate))
-        return values.isSupported ? values : nil
+        return SceneValues(weather: weather, latitude: coordinate.latitude,
+                           time: SolarTime(date: date, longitude: coordinate.longitude), biome: biomes.biome(at: coordinate))
     }
 
     private func prepare() async {
@@ -218,4 +217,6 @@ private struct SceneryPreview: View {
 
 #Preview("Mountains") { SceneryPreview(weather: .partlyCloudy, latitude: 51.18, longitude: -115.57) }
 #Preview("Desert, dark") { SceneryPreview(weather: .partlyCloudy, latitude: 25.2, longitude: 55.27).preferredColorScheme(.dark) }
-#Preview("Coast, not drawn yet") { SceneryPreview(weather: .partlyCloudy, latitude: 44.65, longitude: -63.57) }
+#Preview("Coast") { SceneryPreview(weather: .partlyCloudy, latitude: 44.65, longitude: -63.57) }
+#Preview("City, heavy rain") { SceneryPreview(weather: .heavyRain, latitude: 43.65, longitude: -79.38) }
+#Preview("Mountains, snow") { SceneryPreview(weather: .snow, latitude: 51.18, longitude: -115.57) }

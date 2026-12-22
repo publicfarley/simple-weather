@@ -21,8 +21,8 @@ struct ColorGrid: Equatable {
 
     /// References are prototype stills shrunk to one pixel a cell. To capture one again, open
     /// `index.html#still=1&bare=1&cards=0&wide=1&place=banff&hour=15&condition=partly` at 402 x 874 points
-    /// and 2x, save the canvas, and scale it to 8 x 16 by area averaging. Rain needs
-    /// 67 x 92, or its drops average away.
+    /// and 2x, save the canvas, and scale it to 8 x 16 by area averaging. Rain and snow
+    /// need 67 x 92, or their drops and flakes average away.
     init(reference name: String) throws {
         let url = try #require(Bundle(for: BundleToken.self).url(forResource: "reference-\(name)", withExtension: "png"))
         let source = try #require(CGImageSourceCreateWithURL(url as CFURL, nil))
@@ -102,7 +102,14 @@ struct StillCase: Sendable, CustomTestStringConvertible {
         StillCase(name: "fog", biome: .prairie, latitude: 52.13, weather: .fog),
         StillCase(name: "rain", biome: .mountains, latitude: 51.18, weather: .rain),
         StillCase(name: "heavyRain", biome: .prairie, latitude: 52.13, weather: .heavyRain),
-        StillCase(name: "thunderstorm", biome: .prairie, latitude: 52.13, hour: 23, weather: .thunderstorm)
+        StillCase(name: "thunderstorm", biome: .prairie, latitude: 52.13, hour: 23, weather: .thunderstorm),
+        StillCase(name: "snow", biome: .mountains, latitude: 51.18, weather: .snow),
+        StillCase(name: "blizzard", biome: .prairie, latitude: 52.13, weather: .blizzard),
+        StillCase(name: "coast", biome: .coast, latitude: 44.65),
+        StillCase(name: "coastSunset", biome: .coast, latitude: 44.65, hour: 19.2, weather: .clear),
+        StillCase(name: "coastSnow", biome: .coast, latitude: 44.65, weather: .snow),
+        StillCase(name: "city", biome: .city, latitude: 43.65),
+        StillCase(name: "cityNight", biome: .city, latitude: 43.65, hour: 22, weather: .clear)
     ]
 }
 
@@ -168,8 +175,8 @@ struct BackgroundRendererTests {
         for (name, grid) in wrong { #expect(grid.largestDifference(from: reference) > ColorGrid.tolerance * 2, "\(name)") }
     }
 
-    @Test("the comparison would notice missing rain", arguments: ["rain", "heavyRain"])
-    func rainSensitivity(name: String) async throws {
+    @Test("the comparison would notice missing rain or snow", arguments: ["rain", "heavyRain", "snow", "blizzard"])
+    func wetSensitivity(name: String) async throws {
         var scene = try #require(StillCase.all.first { $0.name == name })
         let reference = try ColorGrid(reference: name), weather = scene.weather
         scene.weather = SceneWeather(cloudCover: weather.cloudCover, darkness: weather.darkness, fog: weather.fog, windSpeed: weather.windSpeed)

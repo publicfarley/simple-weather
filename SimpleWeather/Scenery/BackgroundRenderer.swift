@@ -307,7 +307,7 @@ private struct SceneUniforms {
     let drift, size: SIMD2<Float>
     var flashPosition = SIMD2<Float>.zero
     var cloudMix: Float = 0, flash: Float = 0
-    let night, exposure, aspect, plateSide, hasPlate, cover, dark, fog, rain, windSpeed, glass, time, calm, dimming: Float
+    let night, exposure, aspect, plateSide, hasPlate, cover, dark, fog, rain, snow, windSpeed, glass, time, calm, dimming, water: Float
 
     init(_ values: SceneValues, clock: SceneClock, style: BackgroundStyle, width: Int, height: Int, hasPlate: Bool) {
         sunDirection = SIMD3(values.sunDirection)
@@ -326,11 +326,17 @@ private struct SceneUniforms {
         dark = Float(values.weather.darkness)
         fog = Float(values.weather.fog)
         rain = Float(values.weather.rain)
+        snow = Float(values.weather.snow)
         windSpeed = Float(values.weather.windSpeed)
         glass = Float(values.glass)
         time = Float(clock.time)
         calm = Float(BackgroundStyle.calm)
         dimming = style.isDark ? 0.72 : 1
+        water = switch values.biome {
+        case .coast: 1
+        case .city: 2
+        case .mountains, .desert, .prairie: 0
+        }
     }
 
     mutating func show(_ lightning: Lightning) {

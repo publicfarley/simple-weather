@@ -142,11 +142,6 @@ public struct CloudSchedule: Equatable, Sendable {
 }
 
 extension SceneValues {
-    /// Whether the renderer can draw this scene yet. Snow and the sea are not ported.
-    public var isSupported: Bool {
-        weather.snow == 0 && biome != .coast && biome != .city
-    }
-
     /// Whether cloud pictures drawn for `previous` are wrong for this scene. Otherwise the next
     /// picture takes on the change by itself.
     public func needsNewClouds(after previous: SceneValues) -> Bool {
