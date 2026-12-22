@@ -26,10 +26,13 @@ value. The shaders read only that value and the clock.
 |---|---|---|
 | Noise: tiling 3D texture | 128³ | Once |
 | Sky: atmospheric scattering | 96 × 192 | When the sun or haze changes |
-| Clouds: raymarched, averaged over frames | Half resolution | Every frame |
-| Land: terrain, skyline, trees, grass | Full | 16 frames after the light or weather changes, then cached |
+| Clouds: raymarched into a still picture | Full, plus 10% margin | An eighth of the picture per frame |
+| Land: terrain, skyline, trees, grass | Full | Once after a change, then refined for 60 frames and cached |
 | Scene: sky, clouds, stars, sea, fog, rain, snow, lightning | Full | Every frame |
 | Finish: glass drops, calm, tone mapping | Full | Every frame |
+
+Everything is drawn at Retina scale: at least 2x, up to 3x. A cloud picture takes one to two seconds to
+build; finished pictures slide with the wind and cross-fade, which stays sharp and costs little.
 
 Rendering is capped at 30 fps, and Reduce Motion shows a still. Lightning is a soft pulse, at most
 once every 7 seconds.

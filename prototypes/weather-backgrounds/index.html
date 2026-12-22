@@ -181,6 +181,8 @@ uniform float uAspect;
 const float PI = 3.14159265;
 const float FOV = 0.5774;           // tan(60° / 2)
 const float PITCH = 0.30;           // looking up ~17°
+const float OVERSCAN = 1.10;        // cloud pictures are drawn wider than the screen so they can slide
+const float CLOUD_BASE = 1.3;       // km
 const float HORIZON = 0.232;        // where that puts the horizon, in uv.y
 vec3 rayDir(vec2 uv) {
   vec2 p = (uv * 2.0 - 1.0) * FOV * vec2(uAspect, 1.0);
@@ -278,16 +280,17 @@ void main() {
   outColor = vec4(col, 1.);
 }`;
 
-/** Raymarched cloud layer, half resolution, accumulated over frames. rgb: light, a: transmittance. */
+/** Raymarched cloud layer at full resolution. rgb: light, a: transmittance. Each frame refines one
+ *  eighth of the 16-pixel tiles of a still picture; the scene slides finished pictures with the wind. */
 const CLOUDS = COMMON + /* glsl */`
 uniform sampler3D uNoise; uniform sampler2D uSky, uPrev;
-uniform vec3 uLightDir, uLightColor; uniform vec2 uDrift;
-uniform float uCover, uDark, uBlend, uFrame, uSnow;
-const float H0 = 1.3; const int N = 56;
+uniform vec3 uLightDir, uLightColor; uniform vec2 uCloudDrift;
+uniform float uCover, uDark, uBlend, uFrame, uTile;
+const float H0 = CLOUD_BASE; const int N = 56;
 float thick() { return mix(1.1, 2.3, max(uDark, uCover * .4)); }
 float density(vec3 p, bool fine) {
   float h = (p.y - H0) / thick(); if (h < 0. || h > 1.) return 0.;
-  vec3 q = p + vec3(uDrift.x, 0., uDrift.y);
+  vec3 q = p + vec3(uCloudDrift.x, 0., uCloudDrift.y);
   float region = texture(uNoise, vec3(q.xz * .055, .37)).b;
   float base = texture(uNoise, q * vec3(.21, .30, .21)).r;
   float n = smoothstep(.22, .74, base) * .68 + smoothstep(.25, .75, region) * .32;
@@ -297,16 +300,18 @@ float density(vec3 p, bool fine) {
   float cut = mix(.86, .02, pow(uCover, .8));
   float d = clamp((n * mix(shape, 1., deck * .3) - cut) / .42, 0., 1.) * shape;
   if (fine && d > 0.) {
-    float e = texture(uNoise, q * vec3(.83, .95, .83) + vec3(0., uDrift.x * .05, 0.)).g;
+    float e = texture(uNoise, q * vec3(.83, .95, .83) + vec3(0., uCloudDrift.x * .05, 0.)).g;
     e = mix(1. - e, e, clamp(h * 4., 0., 1.));      // wispy base, billowy top
-    float e2 = texture(uNoise, q * 2.3).g;
+    float e2 = texture(uNoise, q * 2.3).g * .65 + texture(uNoise, q * 6.1).g * .35;
     d = clamp((d - (1. - d) * (1. - e * .7 - e2 * .3) * mix(1.15, .6, deck)) * 1.5, 0., 1.);
   }
   return d;
 }
 float hg(float mu, float g) { return (1.-g*g) / (4.*PI*pow(1.+g*g-2.*g*mu, 1.5)); }
 void main() {
-  vec3 d = rayDir(vUv); vec4 result = vec4(0., 0., 0., 1.);
+  ivec2 at = ivec2(gl_FragCoord.xy), tile = at / 16;
+  if ((tile.x + tile.y * 3) % 8 != int(uTile)) { outColor = texelFetch(uPrev, at, 0); return; }
+  vec3 d = rayDir((vUv - .5) * OVERSCAN + .5); vec4 result = vec4(0., 0., 0., 1.);
   if (d.y > .012 && uCover > .01) {
     float T = thick(), t0 = H0 / d.y, len = min(T / d.y, 14.), dt = len / float(N);
     float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))) + uFrame * .61803399);
@@ -317,7 +322,7 @@ void main() {
     vec3 deckLight = uLightColor * max(uLightDir.y, .03) * .055 * mix(1., .30, uDark);
     deckLight = mix(vec3(dot(deckLight, vec3(.3, .5, .2))), deckLight, .55);
     // The deck's thickness varies, so its underside is mottled rather than flat grey.
-    vec3 q0 = d * (t0 + dt * 4.) + vec3(uDrift.x, 0., uDrift.y);
+    vec3 q0 = d * (t0 + dt * 4.) + vec3(uCloudDrift.x, 0., uCloudDrift.y);
     float mottle = texture(uNoise, vec3(q0.x * .24, .61, q0.z * .17)).r * .65 + texture(uNoise, vec3(q0.x * .71, .13, q0.z * .5)).b * .35;
     deckLight *= mix(.35, 1.9, smoothstep(.68, .30, mottle));
     float trans = 1.; vec3 L = vec3(0.); float depth = 0., wsum = 0.;
@@ -325,7 +330,7 @@ void main() {
       float t = t0 + (float(i) + jitter) * dt; vec3 p = d * t; float c = density(p, true);
       if (c > .003) {
         float od = 0., ls = .09;
-        for (int j = 0; j < 5; j++) { od += density(p + uLightDir * ls * (float(j) * float(j) * .55 + .5), j < 2) * ls * (float(j) + .6); }
+        for (int j = 0; j < 5; j++) { od += density(p + uLightDir * ls * (float(j) * float(j) * .55 + .5), j < 1) * ls * (float(j) + .6); }
         od *= sigma;
         vec3 direct = vec3(0.); float a = 1., b = 1., g = 1.;
         for (int k = 0; k < 4; k++) {   // octaves approximate multiple scattering
@@ -346,14 +351,14 @@ void main() {
       result = vec4(L * keep, mix(1., trans, keep));
     }
   }
-  outColor = mix(textureLod(uPrev, vUv, 0.), result, uBlend);
+  outColor = mix(texelFetch(uPrev, at, 0), result, uBlend);
 }`;
 
-/** Scenery. Distances are km. Drawn only when its inputs change, then averaged over 16 frames. */
+/** Scenery. Distances are km. Drawn only when its inputs change, then averaged over 16 passes. */
 const LAND = COMMON + AIR + /* glsl */`
-uniform sampler2D uLandPrev;
+uniform sampler2D uLandPrev; uniform vec2 uRes;
 uniform vec3 uSunDir, uLandLightDir, uLightColor;
-uniform float uBiome, uFog, uRain, uSnow, uNight, uExposure, uLandBlend, uLandFrame;
+uniform float uBiome, uFog, uRain, uSnow, uNight, uExposure, uLandBlend, uLandFrame, uLandTile;
 bool is(float id) { return abs(uBiome - id) < .5; }
 float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f*f*f*(f*(f*6.-15.)+10.); vec2 e = vec2(0, 1);
   return mix(mix(hash(i), hash(i+e.yx), f.x), mix(hash(i+e.xy), hash(i+e.yy), f.x), f.y); }
@@ -362,6 +367,16 @@ float fbm(vec2 p, int n) { float s = 0., a = .5; for (int i = 0; i < n; i++) { s
 float ridged(vec2 p, int n) { float s = 0., a = .5, w = 1.; for (int i = 0; i < n; i++) {
   float r = 1. - abs(vn(p) * 2. - 1.); r *= r; s += a * r * w; w = clamp(r * 1.6, 0., 1.); p = TURN * p * 2.07 + 3.7; a *= .5; } return s; }
 
+/** One conifer crown per 15 m cell. x: height 0..1, y: random per tree. */
+vec2 crown(vec2 p) {
+  vec2 q = p * 66., i = floor(q); vec2 best = vec2(0.);
+  for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) {
+    vec2 c = i + vec2(x, y); vec3 h = hash3(c + 5.); float d = length(c + .15 + .7 * h.xy - q);
+    float k = max(0., 1. - d * 1.35) * (.55 + .45 * h.z); if (k > best.x) best = vec2(k, h.z);
+  }
+  return best;
+}
+float forestAt(vec2 p, float y) { return smoothstep(.95, .55, y + (fbm(p * 2.2, 4) - .5) * .7) * smoothstep(.30, .42, fbm(p * 5. + 3., 3)); }
 float groundHeight(vec2 p, int n) {
   if (is(1.)) {   // headland running out to sea on the right
     float edge = p.x - .10 - .75 * fbm(p * .55 + 4., 3) + (p.y - 5.) * .16;
@@ -386,6 +401,8 @@ float groundHeight(vec2 p, int n) {
   float belt = smoothstep(.57, .66, vn(vec2(p.x * 1.1, p.y * 2.6) + 5.)) * smoothstep(.55, .95, p.y);
   return h + belt * .013 * (.45 + .55 * vn(p * 75.)) * (.6 + .4 * vn(p * 210.));
 }
+const float TREE = .021;    // tallest tree, 21 m
+float withTrees(vec2 p, float h) { return is(2.) && h < 1.2 && p.y < 9. && p.y > .9 ? h + TREE * crown(p).x * forestAt(p, h) : h; }
 float eyeHeight() { return is(1.) ? .012 : is(2.) ? .16 : is(3.) ? .135 : is(4.) ? .10 : groundHeight(vec2(0., .02), 3) + .010; }
 
 vec3 light(vec3 albedo, vec3 n, float sunVis, float ao) {
@@ -396,17 +413,21 @@ vec3 light(vec3 albedo, vec3 n, float sunVis, float ao) {
 vec3 snowOn(vec3 a, vec3 n, float grain) { return mix(a, vec3(.74, .78, .84), clamp(uSnow * 2.2, 0., 1.) * smoothstep(.45, .8, n.y + grain * .15)); }
 
 vec4 terrain(vec3 ro, vec3 d) {
-  float t = .012, prev = t; bool found = false;
-  for (int i = 0; i < 230; i++) {
+  float t = is(1.) ? 2.4 : .012, prev = t; bool found = false;
+  // Stride through open air, slow down near the ground, and only work out trees within reach of one.
+  for (int i = 0; i < 700; i++) {
     vec3 p = ro + d * t; if (p.y > 3.2 || t > 32.) break;
-    if (p.y < groundHeight(p.xz, 5)) { found = true; break; }
-    prev = t; t = t * 1.026 + .0012;
+    float h = groundHeight(p.xz, 5), gap = p.y - h;
+    if (gap < TREE) { h = withTrees(p.xz, h); gap = p.y - h; }
+    if (gap < 0.) { found = true; break; }
+    prev = t; t += max(gap * .33, t * (t < 2. ? .014 : .006) + .0004);
   }
   if (!found) return vec4(0., 0., 0., -1.);
-  for (int i = 0; i < 9; i++) { float m = (prev + t) * .5; vec3 p = ro + d * m; if (p.y < groundHeight(p.xz, 5)) t = m; else prev = m; }
+  for (int i = 0; i < 7; i++) { float m = (prev + t) * .5; vec3 p = ro + d * m; if (p.y < withTrees(p.xz, groundHeight(p.xz, 5))) t = m; else prev = m; }
   vec3 p = ro + d * t; if (is(1.) && p.y < .0005) return vec4(0., 0., 0., -1.);
   vec2 e = vec2(max(t * .0011, .0006), 0.);
-  vec3 n = normalize(vec3(groundHeight(p.xz - e, 9) - groundHeight(p.xz + e, 9), 2. * e.x, groundHeight(p.xz - e.yx, 9) - groundHeight(p.xz + e.yx, 9)));
+  #define SURFACE(q) withTrees(q, groundHeight(q, 9))
+  vec3 n = normalize(vec3(SURFACE(p.xz - e) - SURFACE(p.xz + e), 2. * e.x, SURFACE(p.xz - e.yx) - SURFACE(p.xz + e.yx)));
   float vis = 1.; vec3 q = p + n * t * .002;
   for (float st = t * .004 + .002; st < 6.; st = st * 1.3 + .002) { vec3 c = q + uLandLightDir * st; float gap = c.y - groundHeight(c.xz, 4); vis = min(vis, 14. * gap / st + .4); if (vis < 0. || c.y > 3.) break; }
   vis = clamp(vis, 0., 1.);
@@ -414,19 +435,35 @@ vec4 terrain(vec3 ro, vec3 d) {
   if (is(1.)) a = mix(mix(vec3(.17, .14, .11), vec3(.08, .075, .07), g), mix(vec3(.045, .07, .028), vec3(.09, .10, .045), broad), smoothstep(.62, .82, n.y));
   else if (is(2.)) {
     a = mix(vec3(.105, .10, .098), vec3(.20, .185, .17), g);
-    float forest = smoothstep(.95, .55, p.y + (broad - .5) * .7) * smoothstep(.35, .6, n.y);
-    a = mix(a, vec3(.020, .036, .020) * (.5 + 1.1 * vn(p.xz * 55.)), forest);
+    a *= .72 + .56 * vn(vec2(p.x * 90. + p.y * 60., p.y * 260.));          // rock strata and scree
+    float forest = forestAt(p.xz, p.y); vec2 tree = crown(p.xz);
+    vec3 needles = mix(vec3(.016, .034, .018), vec3(.042, .056, .022), tree.y) * mix(.25, 1.7, tree.x);
+    a = mix(a, vec3(.075, .085, .04), smoothstep(1.1, .8, p.y) * (1. - forest)); a = mix(a, needles, forest);
     a = mix(a, vec3(.78, .82, .88), smoothstep(1.15, 1.55, p.y + (g - .5) * .5) * smoothstep(.38, .62, n.y));
   } else if (is(3.)) {
     float mesa = smoothstep(.17, .24, p.y);
     a = mix(vec3(.42, .27, .14), vec3(.50, .34, .19), broad);
     a = mix(a, vec3(.30, .14, .08) * (.75 + .4 * vn(vec2(p.y * 60., 1.))), mesa);
-    float near = exp(-t * 6.);
-    n = normalize(n + near * .22 * vec3(.35, 0., 1.) * sin((p.z + .25 * p.x + .004 * fbm(p.xz * 60., 3)) * 5200.) * smoothstep(.10, .02, t * .35));
+    // Wind ripples at three sizes; each fades once it would be finer than a pixel.
+    float bend = fbm(p.xz * 9., 4) * 5.; vec2 dir = normalize(vec2(.30, 1.));
+    float foot = t * .0006 / max(.12, dot(-d, n));
+    for (int k = 0; k < 3; k++) {
+      float wave = k == 0 ? .019 : k == 1 ? .0075 : .0032; float ph = dot(p.xz, dir) / wave * 6.283 + bend * (3. + float(k) * 2.) + 2. * vn(p.xz / wave * .22);
+      float show = smoothstep(.5, .12, foot / wave) * (1. - mesa) * (.45 + .55 * vn(p.xz * 13. + float(k)));
+      n = normalize(n + vec3(dir.x, 0., dir.y) * cos(ph) * (k == 0 ? .12 : .20) * show); a *= 1. + (k == 0 ? .04 : .08) * sin(ph) * show;
+    }
+    a *= .86 + .28 * hash(floor(p.xz * 2600.)) * (1. - mesa) + .28 * vn(p.xz * 420.) * mesa;
+    // Sparse dry scrub.
+    vec2 sc = p.xz * 42., si = floor(sc); vec3 sh = hash3(si + 31.); float bush = length((fract(sc) - .25 - .5 * sh.xy) * vec2(1., 1.)) ;
+    float scrub = step(.93, sh.z) * smoothstep(.14, .08, bush + .05 * vn(p.xz * 1500.)) * (1. - mesa);
+    a = mix(a, vec3(.075, .075, .04) * (.6 + .8 * vn(p.xz * 1800.)), scrub);
   } else {
     a = mix(vec3(.20, .16, .062), vec3(.105, .125, .042), smoothstep(.35, .62, broad));
     float strokes = vn(p.xz * vec2(900., 700.)) * .5 + vn(p.xz * vec2(260., 190.)) * .5;
     a *= mix(1., .35 + 1.3 * strokes, exp(-t * 5.));
+    // Stems seen edge-on: detail that stays the size of a few pixels at any distance.
+    vec2 seen = vec2(d.x / d.z * 620., d.y * 420.);
+    a *= .62 + .50 * vn(seen) + .26 * vn(seen * 2.3 + 9.);
     a *= .75 + .5 * vn(p.xz * vec2(3., 22.));
     float belt = smoothstep(.57, .66, vn(vec2(p.x * 1.1, p.z * 2.6) + 5.)) * smoothstep(.55, .95, p.z);
     a = mix(a, vec3(.022, .032, .016), belt);
@@ -440,6 +477,14 @@ vec4 city(vec3 ro, vec3 d) {
   const float C = .085; vec2 cell = floor(ro.xz / C), stp = sign(d.xz), inv = 1. / max(abs(d.xz), 1e-5);
   vec2 side = ((step(0., d.xz) * (cell + 1.) + (1. - step(0., d.xz)) * cell) * C - ro.xz) * stp * inv;
   float t = 0.;
+  // Trees and quayside along the water's edge.
+  float tq = 1.115 / d.z, qx = d.x * tq, qy = ro.y + d.y * tq, bump = vn(vec2(qx * 95., 2.)) * .6 + vn(vec2(qx * 260., 5.)) * .28 + vn(vec2(qx * 900., 8.)) * .12;
+  if (qy > 0. && qy < .0028) { vec3 stone = vec3(.24, .23, .21) * (.7 + .5 * vn(vec2(qx * 1500., qy * 2500.))); return vec4(light(snowOn(stone, vec3(0., 0., -1.), 0.), vec3(0., .3, -.95), 1., .8), tq); }
+  if (qy > 0. && qy < .0028 + .014 * bump * smoothstep(.30, .55, vn(vec2(qx * 16., 11.)))) {
+    float leaf = vn(vec2(qx * 1500., qy * 1900.)) * .6 + vn(vec2(qx * 480., qy * 600.)) * .4;
+    vec3 green = mix(vec3(.018, .032, .014), vec3(.070, .092, .034), leaf);
+    return vec4(light(mix(green, vec3(.6, .63, .68), clamp(uSnow, 0., .6) * leaf), normalize(vec3(leaf - .5, .7, -.7)), 1., mix(.5, 1., qy / .014)), tq);
+  }
   for (int i = 0; i < 120; i++) {
     float r = hash(cell + 3.7), r2 = hash(cell + 91.3), r3 = hash(cell + 47.9); vec2 mid = (cell + .5) * C;
     float core = exp(-(pow(mid.y - 2.0, 2.) / .30 + pow(mid.x + .04, 2.) / .16)) + .55 * exp(-(pow(mid.y - 3.6, 2.) / .5 + pow(mid.x - .9, 2.) / .3)) + .5 * exp(-(pow(mid.y - 3.4, 2.) / .4 + pow(mid.x + 1.3, 2.) / .3));
@@ -456,11 +501,17 @@ vec4 city(vec3 ro, vec3 d) {
         vec3 col;
         if (n.y > .5) col = light(snowOn(base * .7, n, 0.), n, 1., 1.);
         else {
-          vec2 f = vec2((abs(n.x) > .5 ? p.z : p.x) / mix(.0030, .0058, r2), p.y / .0038), id = floor(f), q = fract(f);
+          float along = abs(n.x) > .5 ? p.z : p.x, style = fract(r3 * 7.3 + r * 3.1);
+          vec2 f = vec2(along / mix(.0030, .0058, r2), p.y / .0038), id = floor(f), q = fract(f);
+          if (style < .3) q.x = mix(q.x, .5, .85);            // ribbon windows
+          else if (style < .55) q.y = mix(q.y, .5, .85);      // vertical strips
           float px = tn * .0008 / .0038, soft = clamp(px, .06, .5);
           float glass = smoothstep(.12 - soft, .12 + soft, q.x) * smoothstep(.95 + soft, .95 - soft, q.x) * smoothstep(.22 - soft, .22 + soft, q.y) * smoothstep(.92 + soft, .92 - soft, q.y);
+          float edge = min(min(abs(p.x - c.x + hb.x), abs(p.x - c.x - hb.x)) + abs(n.x), min(abs(p.z - c.z + hb.z), abs(p.z - c.z - hb.z)) + abs(n.z));
+          base *= .92 + .16 * vn(vec2(along * 90., p.y * 60.)); glass *= smoothstep(.0008, .0022, edge) * smoothstep(top, top - .005, p.y);
+          glass *= step(.09, fract((id.y + floor(r * 9.)) / mix(9., 17., r2)));       // plant-room floors
           col = light(base, n, 1., mix(.45, 1., smoothstep(0., .08, p.y)));
-          vec3 refl = mix(airColor(.5), textureLod(uSky, vec2(.5, .6), 0.).rgb, .4) * (.40 + .25 * hash(id + r)) + uLightColor * .012 * max(0., dot(n, uLandLightDir)) * (1. - uCover);
+          vec3 refl = mix(airColor(.5), textureLod(uSky, vec2(.5, .6), 0.).rgb, .4) * (.38 + .26 * hash(id + r)) + uLightColor * .012 * max(0., dot(n, uLandLightDir)) * (1. - uCover);
           col = mix(col, refl, glass * (r3 < .4 ? .85 : .55));
           float dusk = max(smoothstep(.10, -.07, uSunDir.y), .35 * smoothstep(.6, 1., uDark) + .2 * uFog);
           float lit = step(hash(id * 1.7 + cell), mix(.10, .42, r2) * dusk) * glass;
@@ -482,77 +533,97 @@ vec4 city(vec3 ro, vec3 d) {
   return vec4(col, t);
 }
 
-/** Conifers standing in front of the mountains. Returns coverage. */
-float conifers(vec2 uv, float scale, float base, float tall, float seed) {
-  float x = uv.x * uAspect * scale, cover = step(uv.y, base + .018 * fbm(vec2(x * .22 + seed, 1.), 3));
+/** Conifers standing in front of the mountains. x: coverage, y: light on the branches. */
+vec2 conifers(vec2 uv, float scale, float base, float tall, float seed) {
+  float x = uv.x * uAspect * scale, cover = 0., lit = .3, front = -1.;
   for (int k = -2; k <= 2; k++) {
     float id = floor(x) + float(k); vec3 h = hash3(vec2(id, seed)); float cx = id + .2 + .6 * h.x;
-    float foot = base + .018 * fbm(vec2(cx * .22 + seed, 1.), 3) - .006, H = tall * mix(.45, 1.1, h.y), y = (uv.y - foot) / H;
+    float foot = base + .018 * fbm(vec2(cx * .22 + seed, 1.), 3) - .006, H = tall * mix(.50, .92, h.y), y = (uv.y - foot) / H;
     if (y < 0. || y > 1.) continue;
-    float tier = fract(y * mix(9., 14., h.z)), wide = (1. - y) * mix(.62, 1., 1. - tier) * (.80 + .35 * hash(vec2(floor(y * 60.), id + step(x, cx) * 7.)));
-    cover = max(cover, step(abs(x - cx), wide * H * scale * .20 + .012));
+    // Boughs droop from the trunk, each a little different, so the outline is ragged.
+    float reach = abs(x - cx) / scale / H, side = step(x, cx), boughs = mix(15., 24., h.z);
+    float level = y * boughs + reach * 5. + side * .5, tier = fract(level); float r1 = hash(vec2(floor(level), id * 3. + side));
+    float ragged = vn(vec2(level * 6., id + side * 9.)), wide = pow(1. - y, .85) * mix(1., .52, tier) * (.62 + .42 * r1) * (.8 + .4 * ragged);
+    float span = wide * H * scale * .145 + .010, off = (x - cx) / span;
+    if (abs(off) < 1. && h.y > front) {
+      cover = 1.; front = h.y; float needle = vn(vec2((x - cx) / scale * 2600., uv.y * 900. - abs(x - cx) / scale * 700.));
+      lit = mix(1.25, .30, smoothstep(.0, .8, tier)) * (.45 + 1.1 * needle) * (1. + .45 * off * (uLandLightDir.x > 0. ? 1. : -1.)) * mix(1.15, .7, abs(off));
+    }
   }
-  return cover;
+  return vec2(cover, lit);
 }
 /** Grass at the viewer's feet, nearest row first. rgb: colour, a: coverage. */
 vec4 grass(vec2 uv) {
-  for (int k = 0; k < 16; k++) {
-    float f = float(k) / 15., scale = mix(75., 260., f), base = mix(-.05, .150, sqrt(f)), tall = mix(.155, .022, sqrt(f));
+  if (uv.y > .19) return vec4(0.);
+  for (int k = 0; k < 30; k++) {
+    float f = float(k) / 29., scale = mix(95., 420., f), base = mix(-.05, .150, sqrt(f)), tall = mix(.155, .022, sqrt(f));
     float x = uv.x * uAspect * scale;
     for (int j = -3; j <= 3; j++) {
       float id = floor(x) + float(j); vec3 h = hash3(vec2(id, float(k) * 7.7 + 1.)); float H = tall * mix(.35, 1.1, h.y * h.y), y = (uv.y - base) / H;
-      if (y < 0. || y > 1.) continue;
-      float bend = ((h.x - .5) * 1.5 - .35) * y * y * H * scale * .55;
-      float width = (1. - y * .85) * mix(.10, .24, h.z); if (h.y > .72) width = max(width, .24 * smoothstep(.72, .80, y) * smoothstep(1., .9, y));  // seed heads
+      if (y < -.9 || y > 1.) continue;
+      float bend = ((h.x - .5) * 1.5 - .35) * y * abs(y) * H * scale * .55;
+      float width = (1. - max(y, 0.) * .85) * mix(.11, .24, h.z); if (h.y > .72) width = max(width, .24 * smoothstep(.72, .80, y) * smoothstep(1., .9, y));  // seed heads
       if (abs(x - id - h.z - bend) < width) {
         vec3 tint = mix(vec3(.10, .13, .035), vec3(.30, .24, .10), clamp(h.x * .7 + y * .45, 0., 1.));
-        return vec4(tint * mix(.22, 1.15, y) * (.7 + .5 * h.y), 1.);
+        float across = (x - id - h.z - bend) / width;   // one side catches the light, with a pale midrib
+        return vec4(tint * mix(.16, 1.2, clamp(y, 0., 1.)) * (.7 + .5 * h.y) * (1. + .38 * across + .30 * smoothstep(.22, .0, abs(across))), 1.);
       }
     }
   }
   return vec4(0.);
 }
 void main() {
-  vec2 jit = hash3(vec2(uLandFrame, 4.7)).xy - .5; vec2 uv = vUv + jit * vec2(dFdx(vUv.x), dFdy(vUv.y));
+  ivec2 at = ivec2(gl_FragCoord.xy), tile = at / 16;
+  // The first pass draws everything; later passes refine a quarter of the tiles per frame.
+  if (uLandTile >= 0. && (tile.x + tile.y * 2) % 4 != int(uLandTile)) { outColor = texelFetch(uLandPrev, at, 0); return; }
+  vec2 uv = vUv + (hash3(vec2(uLandFrame, 4.7)).xy - .5) / uRes;
   vec3 d = rayDir(uv), ro = vec3(0., eyeHeight(), 0.); vec4 res = vec4(0.);
-  if (uBiome > .5 && d.y < .38) {
+  float tallest = is(2.) ? .38 : is(4.) ? .22 : is(5.) ? .06 : .14;   // nothing reaches above this
+  if (uBiome > .5 && d.y < tallest) {
     vec4 hit = is(4.) ? city(ro, d) : terrain(ro, d);
     vec3 air = airColor(uv.x) * mix(1., .66, smoothstep(.0, .16, d.y) * smoothstep(.5, .9, uCover)); float haze = hazePerKm(uFog, uRain, uSnow);
     if (hit.w > 0.) res = vec4(mix(air, hit.rgb, exp(-hit.w * haze)), 1.);
     if (is(5.)) { vec4 g = grass(uv); if (g.a > .5) {
       vec3 a = mix(g.rgb, vec3(.6, .64, .7), clamp(uSnow * 1.4, 0., .6)) * mix(1., .65, uRain);
       res = vec4(mix(air, light(a, vec3(0., 1., 0.), 1., 1.), exp(-.03 * haze)), 1.); } }
-    if (is(2.)) for (int k = 0; k < 3; k++) {
+    if (is(2.) && uv.y < .30) for (int k = 1; k < 3; k++) {
       float f = float(k), away = 1.1 - f * .45;
-      if (conifers(uv, mix(75., 24., f / 2.), mix(.105, -.035, f / 2.), mix(.040, .150, f / 2.), f * 13. + 2.) > .5) {
-        vec3 a = vec3(.016, .026, .017) * (.6 + .8 * vn(uv * vec2(260., 420.)));
-        a = mix(a, vec3(.5, .54, .6), clamp(uSnow * 1.5, 0., .38) * step(.45, vn(uv * vec2(150., 420.))));
+      vec2 tree = conifers(uv, mix(130., 42., f / 2.), mix(.12, -.05, f / 2.), mix(.030, .150, f / 2.), f * 13. + 2.);
+      if (tree.x > .5) {
+        vec3 a = vec3(.026, .042, .024) * tree.y;
+        a = mix(a, vec3(.55, .59, .65), clamp(uSnow * 1.5, 0., .75) * smoothstep(.55, 1.1, tree.y));
         res = vec4(mix(air, light(a, vec3(0., 1., 0.), .5, .8), exp(-away * (haze + .02))), 1.);
       }
     }
   }
-  outColor = mix(textureLod(uLandPrev, vUv, 0.), res, uLandBlend);
+  outColor = mix(texelFetch(uLandPrev, at, 0), res, uLandBlend);
 }`;
 
 /** Sky + clouds + stars, sun, fog, falling rain and snow, lightning. Linear HDR. */
 const SCENE = COMMON + AIR + /* glsl */`
-uniform sampler2D uClouds, uLand; uniform sampler3D uNoise;
+uniform sampler2D uCloudsA, uCloudsB, uLand; uniform vec2 uSlideA, uSlideB; uniform float uCloudMix;
+vec4 slid(sampler2D picture, vec2 uv, vec2 slide) {
+  vec3 d = rayDir(uv); if (d.y > .02) uv = dirToUv(d * (CLOUD_BASE * 1.2 / d.y) + vec3(slide.x, 0., slide.y));
+  return textureLod(picture, clamp((uv - .5) / OVERSCAN + .5, .001, .999), 0.);
+}
+vec4 clouds(vec2 uv) { return mix(slid(uCloudsA, uv, uSlideA), slid(uCloudsB, uv, uSlideB), uCloudMix); } uniform sampler3D uNoise;
 uniform vec3 uSunDir, uMoonDir, uLightColor; uniform vec2 uDrift, uFlashPos;
 uniform float uTime, uNight, uFog, uRain, uSnow, uWind, uFlash, uExposure, uBiome;
 
 /** The sea moves, so it is drawn here every frame rather than cached with the land. */
 vec3 sea(vec3 d, vec3 air, float eye, bool beach) {
   float t = eye / max(-d.y, .0004); vec2 p = d.xz * t * (beach ? 1. : .45); float far = 1. / (1. + t * 1.4);
+  float foot = t * t / eye * .0006 * (beach ? 1. : .45);
   vec2 slope = vec2(0.); float chop = .5 + uWind * .07;
   for (int k = 0; k < 3; k++) {
-    float f = k == 0 ? 3.2 : k == 1 ? 11. : 37., e = .012; float w = (k == 0 ? .55 : k == 1 ? .42 : .30) * chop;
+    float f = k == 0 ? 3.2 : k == 1 ? 11. : 37., e = .012; float w = (k == 0 ? .55 : k == 1 ? .42 : .30) * chop / (1. + pow(foot * f * 16., 2.));
     vec3 q = vec3(p * vec2(.55, 1.) * f + uTime * vec2(.004, -.011) * sqrt(f), uTime * .012 * sqrt(f) + float(k) * .3);
     float h = texture(uNoise, q).b;
     slope += w * vec2(texture(uNoise, q + vec3(e, 0., 0.)).b - h, texture(uNoise, q + vec3(0., e, 0.)).b - h) / e * .10;
   }
   slope *= mix(.35, 1., far);
   vec3 n = normalize(vec3(-slope.x, 1., -slope.y)), rd = reflect(d, n); rd.y = abs(rd.y) + .015 + .05 * chop * (1. - far); rd = normalize(rd);
-  vec2 ruv = clamp(dirToUv(rd), .01, .99); vec4 c = textureLod(uClouds, ruv, 0.);
+  vec2 ruv = clamp(dirToUv(rd), .01, .99); vec4 c = clouds(ruv);
   vec3 refl = textureLod(uSky, ruv, 0.).rgb * c.a + c.rgb; refl = mix(refl, air, uFog * .7);
   // Land and skyline mirrored in the water, smeared vertically by the waves.
   vec2 mirror = vec2(vUv.x + n.x * .10, 2. * HORIZON - vUv.y - (beach ? .005 : .091) - n.z * .35);
@@ -602,7 +673,7 @@ float flakes(vec2 uv, float scale, float speed, float drift, float amount, float
 void main() {
   vec3 d = rayDir(vUv);
   vec3 sky = textureLod(uSky, vUv, 0.).rgb;
-  vec4 cl = textureLod(uClouds, vUv, 0.);
+  vec4 cl = clouds(vUv);
   float moonSeen = pow(cl.a, 1.5) * smoothstep(.95, .6, uCover);
   // Stars, in direction space so they hold still.
   if (uNight > .01) {
@@ -703,6 +774,8 @@ void main() {
     rim = smoothstep(.72, 1., length(rho)) * .38;
   }
   vec3 col = blurred(clamp(uv + off, .002, .998), lod);
+  // Light sharpening, limited so edges don't grow halos.
+  if (lod < .3) { vec3 near = textureLod(uScene, uv, 1.3).rgb; col = max(col + clamp((col - near) * .55, -near * .25, near * .25), 0.); }
   // A drop is a tiny fisheye: it shows the bright sky at its foot and the dark ground at its head.
   vec3 around = textureLod(uScene, vec2(.5, .6), uMaxLod - 1.).rgb;
   float flip = clamp(lens.y * .5 + .5, 0., 1.);
@@ -733,7 +806,7 @@ const showError = message => { $('error').style.display = 'block'; $('error').te
 window.addEventListener('error', e => showError(e.message));
 
 const params = new URLSearchParams(location.hash.slice(1));
-const state = { condition: 'partly', place: 'toronto', biome: 'city', day: 172, hour: 15, calm: .30, tint: 0, blur: 0, glass: 1, scale: .5, cards: 1, darkMode: 1, wide: 0,
+const state = { condition: 'partly', place: 'toronto', biome: 'city', day: 172, hour: 15, calm: .30, tint: 0, blur: 0, glass: 1, scale: 1, cards: 1, darkMode: 1, wide: 0,
   still: matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : 0, ...CONDITIONS.partly };
 /** Reads "lat, lon". Returns false and changes nothing if it isn't a valid coordinate. */
 function setCustom(text) {
@@ -772,27 +845,56 @@ for (let z = 0; z < SIZE; z++) { U.uSlice.value = (z + .5) / SIZE; draw(noisePas
 
 const hdr = { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter };
 const skyTarget = new THREE.WebGLRenderTarget(96, 192, hdr);
-let cloudA = new THREE.WebGLRenderTarget(1, 1, hdr), cloudB = new THREE.WebGLRenderTarget(1, 1, hdr);
+const cloudPool = Array.from({ length: 4 }, () => new THREE.WebGLRenderTarget(1, 1, hdr));
 let landA = new THREE.WebGLRenderTarget(1, 1, hdr), landB = new THREE.WebGLRenderTarget(1, 1, hdr);
 const sceneTarget = new THREE.WebGLRenderTarget(1, 1, { ...hdr, minFilter: THREE.LinearMipmapLinearFilter, generateMipmaps: true });
 
 const skyPass = pass(SKY, ['uSunDir', 'uNight', 'uHaze']);
-const cloudPass = pass(CLOUDS, ['uNoise', 'uSky', 'uPrev', 'uLightDir', 'uLightColor', 'uDrift', 'uCover', 'uDark', 'uBlend', 'uFrame', 'uSnow']);
-const landPass = pass(LAND, ['uSky', 'uLandPrev', 'uSunDir', 'uLandLightDir', 'uLightColor', 'uBiome', 'uCover', 'uDark', 'uFog', 'uRain', 'uSnow', 'uNight', 'uExposure', 'uLandBlend', 'uLandFrame']);
-const scenePass = pass(SCENE, ['uLand', 'uBiome', 'uSky', 'uClouds', 'uNoise', 'uSunDir', 'uMoonDir', 'uLightColor', 'uDrift', 'uFlashPos', 'uTime', 'uNight', 'uFog', 'uRain', 'uSnow', 'uWind', 'uFlash', 'uDark', 'uCover', 'uExposure']);
+const cloudPass = pass(CLOUDS, ['uNoise', 'uSky', 'uPrev', 'uLightDir', 'uLightColor', 'uCloudDrift', 'uCover', 'uDark', 'uBlend', 'uFrame', 'uTile']);
+const landPass = pass(LAND, ['uRes', 'uSky', 'uLandPrev', 'uSunDir', 'uLandLightDir', 'uLightColor', 'uBiome', 'uCover', 'uDark', 'uFog', 'uRain', 'uSnow', 'uNight', 'uExposure', 'uLandBlend', 'uLandFrame', 'uLandTile']);
+const scenePass = pass(SCENE, ['uLand', 'uBiome', 'uSky', 'uCloudsA', 'uCloudsB', 'uSlideA', 'uSlideB', 'uCloudMix', 'uNoise', 'uSunDir', 'uMoonDir', 'uLightColor', 'uDrift', 'uFlashPos', 'uTime', 'uNight', 'uFog', 'uRain', 'uSnow', 'uWind', 'uFlash', 'uDark', 'uCover', 'uExposure']);
 const finishPass = pass(FINISH, ['uScene', 'uRes', 'uTime', 'uGlass', 'uCalm', 'uExposure', 'uDim', 'uMaxLod']);
 U.uNoise.value = noiseTarget.texture; U.uSky.value = skyTarget.texture; U.uScene.value = sceneTarget.texture;
-U.uDrift.value = new THREE.Vector2(); U.uFlashPos.value = new THREE.Vector2(.5, .7); U.uRes.value = new THREE.Vector2(1, 1);
+U.uDrift.value = new THREE.Vector2(); U.uSlideA.value = new THREE.Vector2(); U.uSlideB.value = new THREE.Vector2(); U.uFlashPos.value = new THREE.Vector2(.5, .7); U.uRes.value = new THREE.Vector2(1, 1);
 U.uLightColor.value = new THREE.Vector3();
 
-let clock = 40, frame = 0, settle = 0, skyKey = '', landKey = '', landCount = 0;
+let clock = 40,  skyKey = '', landKey = '', landCount = 0;
 function resize() {
-  const box = $('device'), ratio = Math.min(devicePixelRatio, 2);
+  const box = $('device'), ratio = clamp(devicePixelRatio, 2, 3);   // Retina sharp even on a 1x monitor
   const w = Math.max(2, Math.round(box.clientWidth * ratio)), h = Math.max(2, Math.round(box.clientHeight * ratio));
-  const cw = Math.max(1, Math.round(w * state.scale)), ch = Math.max(1, Math.round(h * state.scale));
+  const cw = Math.max(1, Math.round(w * state.scale * 1.1)), ch = Math.max(1, Math.round(h * state.scale * 1.1));
   if (sceneTarget.width !== w || sceneTarget.height !== h) { renderer.setSize(w, h, false); sceneTarget.setSize(w, h); landA.setSize(w, h); landB.setSize(w, h); landKey = ''; }
-  if (cloudA.width !== cw || cloudA.height !== ch) { cloudA.setSize(cw, ch); cloudB.setSize(cw, ch); settle = 0; }
+  if (cloudPool[0].width !== cw || cloudPool[0].height !== ch) { cloudPool.forEach(t => t.setSize(cw, ch)); clouds = freshClouds(); }
   U.uAspect.value = w / h; U.uRes.value.set(w, h); U.uMaxLod.value = Math.floor(Math.log2(Math.max(w, h)));
+}
+
+/** Cloud pictures: `from` fades into `to` while `work` is refined into the next one. */
+const TILES = 8;
+let clouds = null;
+function freshClouds() {
+  // Keep refining over whatever was on screen, so a slider change never flashes.
+  const work = clouds?.work ?? cloudPool[0];
+  return { work, from: work, to: work, at: U.uDrift.value.clone(), fromAt: null, toAt: null, step: 0, steps: TILES * 8, fresh: true };
+}
+function drawClouds(v) {
+  const c = clouds;
+  for (let i = 0; i < (c.fresh ? 2 : 1); i++) {
+    const spare = cloudPool.find(t => t !== c.work && t !== c.from && t !== c.to), round = Math.floor(c.step / TILES);
+    U.uCloudDrift.value = c.at; U.uTile.value = c.step % TILES; U.uFrame.value = round; U.uBlend.value = 1 / (round + 1);
+    U.uPrev.value = c.work.texture; draw(cloudPass, spare);
+    if (c.fresh) c.from = c.to = spare;
+    c.work = spare; c.step++;
+  }
+  const drift = U.uDrift.value, fromAt = c.fresh ? c.at : c.fromAt, toAt = c.fresh ? c.at : c.toAt;
+  U.uCloudsA.value = c.from.texture; U.uCloudsB.value = c.to.texture; U.uCloudMix.value = c.fresh ? 0 : c.step / c.steps;
+  U.uSlideA.value.subVectors(drift, fromAt); U.uSlideB.value.subVectors(drift, toAt);
+  if (c.step < c.steps) return;
+  // Done: show it next. Draw the following picture where the wind will have taken it by its turn.
+  const steps = v.wind > 6 ? TILES * 4 : TILES * 8, ahead = 2 * steps / 30;
+  const from = c.fresh ? c.work : c.to, fromWas = c.fresh ? c.at : c.toAt;
+  clouds = { from, to: c.work, fromAt: fromWas, toAt: c.at, step: 0, steps, fresh: false,
+    work: cloudPool.find(t => t !== from && t !== c.work),
+    at: drift.clone().add(new THREE.Vector2(v.wind * ahead * .0035, v.wind * ahead * .0012)) };
 }
 
 /** Soft double pulse, at most one strike every 7 s. Never strobes. */
@@ -805,8 +907,7 @@ function lightning(time, strength) {
 
 function renderFrame(dt) {
   const v = sceneValues(state);
-  clock += dt; frame++; settle++;
-  U.uTime.value = clock; U.uFrame.value = frame % 1024;
+  clock += dt; U.uTime.value = clock;
   U.uDrift.value.x += v.wind * dt * .0035; U.uDrift.value.y += v.wind * dt * .0012;
   U.uSunDir.value = v.sunDir; U.uMoonDir.value = v.moonDir; U.uLightDir.value = v.lightDir; U.uLightColor.value.fromArray(v.lightColor);
   U.uNight.value = v.night; U.uHaze.value = v.fog; U.uExposure.value = v.exposure;
@@ -819,20 +920,19 @@ function renderFrame(dt) {
   U.uBiome.value = BIOMES[v.biome].id; U.uLandLightDir.value = v.landLightDir;
   const lk = [key, v.biome, v.cover, v.dark, v.rain, v.snow].join();
   if (lk !== landKey) { landKey = lk; landCount = 0; }
-  if (landCount < 16) {
-    U.uLandBlend.value = 1 / ++landCount; U.uLandFrame.value = landCount;
+  if (landCount < 1 + 15 * 4) {
+    const pass = landCount === 0 ? 1 : 2 + Math.floor((landCount - 1) / 4);
+    U.uLandBlend.value = 1 / pass; U.uLandFrame.value = pass; U.uLandTile.value = landCount === 0 ? -1 : (landCount - 1) % 4; landCount++;
     U.uLandPrev.value = landA.texture; draw(landPass, landB); [landA, landB] = [landB, landA]; U.uLand.value = landA.texture;
   }
-  U.uBlend.value = Math.max(1 / settle, .07);      // plain average at first, then a slow follow
-  U.uPrev.value = cloudA.texture; draw(cloudPass, cloudB); [cloudA, cloudB] = [cloudB, cloudA];
-  U.uClouds.value = cloudA.texture; draw(scenePass, sceneTarget); draw(finishPass, null);
+  drawClouds(v); draw(scenePass, sceneTarget); draw(finishPass, null);
   return v;
 }
 
 // ───────────────────────── Controls ─────────────────────────
 
-function changed() { settle = Math.min(settle, 3); refresh(); if (state.still) renderStill(); }
-function renderStill() { resize(); settle = 0; let v; for (let i = 0; i < 32; i++) v = renderFrame(0); stats(v, 'still'); document.body.dataset.ready = '1'; }
+function changed() { if (clouds) clouds = freshClouds(); refresh(); if (state.still) renderStill(); }
+function renderStill() { resize(); clouds = freshClouds(); let v; for (let i = 0; i < 61; i++) v = renderFrame(0); stats(v, 'still'); document.body.dataset.ready = '1'; }
 
 function buttons(host, table, current, pick) {
   for (const [key, { label }] of Object.entries(table)) {
@@ -884,7 +984,7 @@ function refresh() {
     e.innerHTML = `<span>${n}</span><span><span class="dim">${temp - 5 + i % 3}°</span> &nbsp; ${temp + 2 - i % 2}°</span>`; return e; }));
 }
 let fps = 0;
-function stats(v, mode) { $('stats').textContent = `${mode} · sun ${v.elevation.toFixed(1)}° · clouds ${cloudA.width}×${cloudA.height}`; }
+function stats(v, mode) { $('stats').textContent = `${mode} · sun ${v.elevation.toFixed(1)}° · picture ${sceneTarget.width}×${sceneTarget.height}`; }
 
 // 30 fps cap; the browser stops calling this when the tab is hidden.
 let last = performance.now(), statAt = 0;
