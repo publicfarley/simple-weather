@@ -15,6 +15,8 @@
   button { font: inherit; color: inherit; background: #33353b; border: 0; border-radius: 6px; padding: 5px 9px; cursor: pointer; }
   button:hover { background: #41444c; }
   button[aria-pressed="true"] { background: #2f6fde; }
+  input[type=text] { font: inherit; color: inherit; background: #33353b; border: 1px solid #4a4d56; border-radius: 6px; padding: 4px 8px; }
+  input[aria-invalid=true] { border-color: #f07b7b; }
   :focus-visible { outline: 2px solid #8ab4ff; outline-offset: 2px; }
   .row { display: grid; grid-template-columns: 104px 1fr 44px; align-items: center; gap: 8px; margin: 5px 0; }
   .row input { width: 100%; accent-color: #5b93f5; }
@@ -27,9 +29,10 @@
   canvas { position: absolute; inset: 0; width: 100% !important; height: 100% !important; display: block; }
   #cards { position: absolute; inset: 0; padding: 64px 12px 24px; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; gap: 18px; }
   .wide #cards { max-width: 560px; margin: 0 auto; }
-  /* --tint is set per card by guardCards(): the chosen tint, raised only where white text needs it. */
-  .card { --tint: .2; border-radius: 15px; padding: 16px; flex: none; color: #fff; background: rgb(12 16 24 / var(--tint));
-    backdrop-filter: blur(var(--blur, 10px)) saturate(1.15); box-shadow: inset 0 0 0 .5px rgb(255 255 255 / .22); }
+  /* Fully clear by default: no tint, no blur. The text's own soft shadow is all that separates it. */
+  .card { border-radius: 15px; padding: 16px; flex: none; color: #fff; background: rgb(12 16 24 / var(--tint, 0));
+    backdrop-filter: blur(var(--blur, 0px)); box-shadow: inset 0 0 0 .5px rgb(255 255 255 / .22);
+    text-shadow: 0 0 3px rgb(0 0 0 / .55), 0 1px 10px rgb(0 0 0 / .45); }
   .dim { color: rgb(255 255 255 / .92); }
   .temp { font: 700 38px/1.2 ui-rounded, -apple-system, sans-serif; }
   .hours { display: flex; justify-content: space-between; text-align: center; }
@@ -39,6 +42,7 @@
   .bare.phone #device { height: 100vh; border-radius: 0; }
   #error { position: absolute; inset: auto 12px 12px; background: #7a1f1f; padding: 10px; border-radius: 8px; white-space: pre-wrap; display: none; }
 </style>
+<script src="biome-map.js"></script>
 <script type="importmap">
 { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js" } }
 </script>
@@ -48,7 +52,8 @@
   <h1>Weather background prototype</h1>
   <h2>Condition</h2><div class="buttons" id="conditions"></div>
   <h2>Place</h2><div class="buttons" id="places"></div>
-  <h2>Scenery</h2><div class="buttons" id="biomes"></div>
+  <label class="row" style="grid-template-columns:104px 1fr"><span>Lat, lon</span><input id="at" type="text" value="48.86, 2.35" autocomplete="off"></label>
+  <h2>Scenery <span id="auto"></span></h2><div class="buttons" id="biomes"></div>
   <h2>Time</h2><div id="timeRows"></div>
   <h2>Scene values</h2><div id="sceneRows"></div>
   <h2>Presentation</h2><div id="lookRows"></div>
@@ -91,19 +96,26 @@ const CONDITIONS = {
   blizzard: { label: 'Blizzard',      cover: 1.0, dark: .45, fog: .80, rain: 0,   snow: 1,   storm: 0,  wind: 16, temp: -11 },
 };
 
-/** Each place has a scenery type. How the app picks it for any place is in the README. */
 const PLACES = {
-  toronto:   { label: 'Toronto',   lat: 43.7,  biome: 'city' },
-  halifax:   { label: 'Halifax',   lat: 44.6,  biome: 'coast' },
-  banff:     { label: 'Banff',     lat: 51.2,  biome: 'mountains' },
-  saskatoon: { label: 'Saskatoon', lat: 52.1,  biome: 'prairie' },
-  dubai:     { label: 'Dubai',     lat: 25.2,  biome: 'desert' },
-  sydney:    { label: 'Sydney',    lat: -33.9, biome: 'coast' },
+  toronto:   { label: 'Toronto',   lat: 43.65,  lon: -79.38 },
+  halifax:   { label: 'Halifax',   lat: 44.65,  lon: -63.57 },
+  banff:     { label: 'Banff',     lat: 51.18,  lon: -115.57 },
+  saskatoon: { label: 'Saskatoon', lat: 52.13,  lon: -106.67 },
+  dubai:     { label: 'Dubai',     lat: 25.20,  lon: 55.27 },
+  sydney:    { label: 'Sydney',    lat: -33.87, lon: 151.21 },
+  custom:    { label: 'Custom',    lat: 48.86,  lon: 2.35 },
 };
 const BIOMES = {
   sky: { label: 'Sky only', id: 0 }, coast: { label: 'Coast', id: 1 }, mountains: { label: 'Mountains', id: 2 },
   desert: { label: 'Desert', id: 3 }, city: { label: 'City', id: 4 }, prairie: { label: 'Prairie', id: 5 },
 };
+
+/** Scenery for any coordinate, from the 0.1 degree world grid built by tools/build_biome_map.py. */
+const GRID_BIOMES = ['prairie', 'coast', 'mountains', 'desert', 'city'];
+function pickBiome(grid, { lat, lon }) {
+  const row = Math.min(1799, Math.max(0, Math.floor((90 - lat) * 10))), col = Math.floor((((lon + 180) % 360 + 360) % 360) * 10) % 3600;
+  return GRID_BIOMES[grid(col, row)] ?? 'prairie';
+}
 
 const RAD = Math.PI / 180;
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
@@ -709,16 +721,31 @@ void main() {
 
 // ───────────────────────── Renderer shell ─────────────────────────
 
+// Greyscale 4-bit PNG: each grid value n decodes to n * 17.
+const mapImage = new Image(); mapImage.src = window.BIOME_MAP; await mapImage.decode();
+const mapPixels = Object.assign(document.createElement('canvas'), { width: 3600, height: 1800 }).getContext('2d', { willReadFrequently: true, colorSpace: 'srgb' });
+mapPixels.drawImage(mapImage, 0, 0);
+const gridAt = (col, row) => Math.round(mapPixels.getImageData(col, row, 1, 1).data[0] / 17);
+const autoBiome = key => pickBiome(gridAt, PLACES[key]);
+
 const $ = id => document.getElementById(id);
 const showError = message => { $('error').style.display = 'block'; $('error').textContent += message + '\n'; };
 window.addEventListener('error', e => showError(e.message));
 
 const params = new URLSearchParams(location.hash.slice(1));
-const state = { condition: 'partly', place: 'toronto', biome: 'city', day: 172, hour: 15, calm: .30, tint: .18, blur: 10, glass: 1, scale: .5, cards: 1, darkMode: 1, wide: 0,
+const state = { condition: 'partly', place: 'toronto', biome: 'city', day: 172, hour: 15, calm: .30, tint: 0, blur: 0, glass: 1, scale: .5, cards: 1, darkMode: 1, wide: 0,
   still: matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : 0, ...CONDITIONS.partly };
+/** Reads "lat, lon". Returns false and changes nothing if it isn't a valid coordinate. */
+function setCustom(text) {
+  const [lat, lon, ...rest] = text.split(',').map(t => t.trim() === '' ? NaN : Number(t));
+  if (rest.length || !(Math.abs(lat) <= 90) || !(Math.abs(lon) <= 180)) return false;
+  Object.assign(PLACES.custom, { lat, lon }); state.place = 'custom'; state.biome = autoBiome('custom'); return true;
+}
 function applyCondition(key) { const { label, temp, ...values } = CONDITIONS[key]; Object.assign(state, values, { condition: key }); }
 if (CONDITIONS[params.get('condition')]) applyCondition(params.get('condition'));
-if (PLACES[params.get('place')]) { state.place = params.get('place'); state.biome = PLACES[state.place].biome; }
+if (PLACES[params.get('place')]) { state.place = params.get('place'); }
+if (params.get('at')) setCustom(params.get('at'));
+state.biome = autoBiome(state.place);
 if (BIOMES[params.get('biome')]) state.biome = params.get('biome');
 for (const [k, v] of params) if (typeof state[k] === 'number' && v !== '' && Number.isFinite(+v)) state[k] = +v;
 if (params.get('bare') === '1') document.body.classList.add('bare');
@@ -805,7 +832,7 @@ function renderFrame(dt) {
 // ───────────────────────── Controls ─────────────────────────
 
 function changed() { settle = Math.min(settle, 3); refresh(); if (state.still) renderStill(); }
-function renderStill() { resize(); settle = 0; let v; for (let i = 0; i < 32; i++) v = renderFrame(0); guardCards(); stats(v, 'still'); document.body.dataset.ready = '1'; }
+function renderStill() { resize(); settle = 0; let v; for (let i = 0; i < 32; i++) v = renderFrame(0); stats(v, 'still'); document.body.dataset.ready = '1'; }
 
 function buttons(host, table, current, pick) {
   for (const [key, { label }] of Object.entries(table)) {
@@ -814,7 +841,8 @@ function buttons(host, table, current, pick) {
   }
 }
 buttons('conditions', CONDITIONS, 'condition', applyCondition);
-buttons('places', PLACES, 'place', k => { state.place = k; state.biome = PLACES[k].biome; });
+buttons('places', PLACES, 'place', k => { state.place = k; state.biome = autoBiome(k); $('at').value = `${PLACES[k].lat}, ${PLACES[k].lon}`; $('at').removeAttribute('aria-invalid'); });
+$('at').onchange = () => { const ok = setCustom($('at').value); $('at').setAttribute('aria-invalid', !ok); if (ok) changed(); };
 buttons('biomes', BIOMES, 'biome', k => { state.biome = k; });
 
 const sliders = [];
@@ -843,7 +871,8 @@ function refresh() {
   for (const [host, key] of [['conditions', 'condition'], ['places', 'place'], ['biomes', 'biome']])
     for (const b of $(host).children) b.setAttribute('aria-pressed', b.dataset.key === state[key]);
   for (const [id, key] of [['tCards', 'cards'], ['tDark', 'darkMode'], ['tWide', 'wide'], ['tStill', 'still']]) $(id).setAttribute('aria-pressed', !!state[key]);
-  $('cards').style.setProperty('--blur', `${state.blur}px`);
+  $('cards').style.setProperty('--blur', `${state.blur}px`); $('cards').style.setProperty('--tint', state.tint);
+  $('auto').textContent = state.biome === autoBiome(state.place) ? '(picked automatically)' : '(changed by hand)';
   const c = document.body.classList;
   c.toggle('nocards', !state.cards); c.toggle('dark', !!state.darkMode); c.toggle('light', !state.darkMode); c.toggle('wide', !!state.wide); c.toggle('phone', !state.wide);
   const { label, temp } = CONDITIONS[state.condition];
@@ -857,22 +886,6 @@ function refresh() {
 let fps = 0;
 function stats(v, mode) { $('stats').textContent = `${mode} · sun ${v.elevation.toFixed(1)}° · clouds ${cloudA.width}×${cloudA.height}`; }
 
-/** Keeps white text readable: looks at the picture behind each card and raises that card's tint
- *  until its brightest patch is dark enough (about 4.5:1 for secondary text). */
-const probe = Object.assign(document.createElement('canvas'), { width: 24, height: 52 }).getContext('2d', { willReadFrequently: true });
-function guardCards() {
-  if (!state.cards) return;
-  const box = $('device').getBoundingClientRect(); probe.drawImage($('gl'), 0, 0, 24, 52); const px = probe.getImageData(0, 0, 24, 52).data;
-  for (const card of document.querySelectorAll('.card')) {
-    const r = card.getBoundingClientRect(); let peak = 0;
-    const y0 = clamp(Math.floor((r.top - box.top) / box.height * 52), 0, 51), y1 = clamp(Math.ceil((r.bottom - box.top) / box.height * 52), y0 + 1, 52);
-    const x0 = clamp(Math.floor((r.left - box.left) / box.width * 24), 0, 23), x1 = clamp(Math.ceil((r.right - box.left) / box.width * 24), x0 + 1, 24);
-    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const i = (y * 24 + x) * 4; peak = Math.max(peak, (px[i] * .3 + px[i + 1] * .59 + px[i + 2] * .11) / 255); }
-    const LIMIT = .43, INK = .06, need = peak > LIMIT ? (peak - LIMIT) / (peak - INK) : 0;
-    card.style.setProperty('--tint', Math.max(state.tint, need).toFixed(3)); card.dataset.peak = peak.toFixed(2);
-  }
-}
-
 // 30 fps cap; the browser stops calling this when the tab is hidden.
 let last = performance.now(), statAt = 0;
 function loop(now) {
@@ -880,7 +893,7 @@ function loop(now) {
   if (state.still || now - last < 1000 / 30 - 3) return;
   const dt = Math.min((now - last) / 1000, .1); fps = mix(fps || 30, 1000 / (now - last), .1); last = now;
   resize(); const v = renderFrame(dt);
-  if (now - statAt > 400) { guardCards(); stats(v, `${fps.toFixed(0)} fps`); statAt = now; }
+  if (now - statAt > 400) { stats(v, `${fps.toFixed(0)} fps`); statAt = now; }
 }
 addEventListener('resize', () => { if (state.still) renderStill(); });
 refresh();

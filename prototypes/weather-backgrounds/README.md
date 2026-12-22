@@ -11,10 +11,11 @@ from a CDN.
 - **Look:** a procedural sky with raymarched clouds, plus rain on glass for wet conditions. No photos.
 - **Region:** each place has its own weather, sun height and scenery: coast, mountains, desert,
   city or prairie. The scenery is generic, not a picture of the real place.
-- **Cards:** translucent, with white text in light and dark mode. Each card starts at the chosen
-  tint and darkens only as far as its text needs (`guardCards`, aiming for 4.5:1 contrast).
+- **Cards:** fully clear, with no tint and no blur, and white text with a soft shadow in light and dark
+  mode. Text over bright cloud or snow can fall below the 4.5:1 contrast guideline, so the app
+  should bring back a tint when Increase Contrast or Reduce Transparency is on.
 - **Engine:** Three.js for the prototype only. The app uses Metal, so it keeps to system frameworks.
-- **Prominence:** subtle, behind the cards. The Calm slider sets how far it recedes.
+- **Prominence:** subtle, with the scenery low and mostly behind the cards. The Calm slider sets how far it recedes.
 
 ## How it works
 
@@ -41,13 +42,27 @@ frame and `bare=1` to hide the panel.
 
 ## Choosing scenery for any place
 
-The prototype hard-codes scenery for its sample places. The app needs a rule for any coordinate.
-Suggested: a small bundled grid of land cover and elevation, looked up by a pure function in
-`WeatherCore`, with prairie or sky only as the fallback. It works offline and is easy to test. This is not
-decided yet.
+`pickBiome` looks a coordinate up in a world grid of 0.1 degree cells (about 11 km), stored as a
+99 KB image. It works offline and needs only the coordinate `Place` already has. Highest priority first:
+
+1. City, for places of 5 million people or more
+2. Desert, by climate
+3. City, for places over 1.5 million in the mountains
+4. Mountains
+5. Coast, for the sea and the great lakes
+6. City, for places over 500,000
+7. Prairie, for everything else (including forest and farmland)
+
+On 70 places labelled by hand it agreed on 60. Most misses are arguable (Perth is city, not coast);
+Queenstown and Lhasa are wrong, because the source data has no mountain range there. The priorities
+are constants and order in `tools/build_biome_map.py`, which rebuilds `biome-map.js`.
+
+Sources: Natural Earth (public domain) and Beck et al. (2023), Scientific Data 10, 724. Before
+shipping, confirm the second one's licence and credit it in About.
 
 ## Porting to the app
 
+- `pickBiome` becomes pure Swift in `WeatherCore`; the app target loads the grid and passes it in.
 - `CONDITIONS`, `sunElevation` and `sceneValues` become pure Swift in `WeatherCore`, with tests.
 - `WeatherSnapshot` should also copy cloud cover, visibility and daylight from WeatherKit. Cloud
   cover and visibility can then replace the preset `cover` and `fog` values.
