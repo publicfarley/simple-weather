@@ -18,6 +18,9 @@ enum BackgroundError: Error {
 @MainActor
 final class BackgroundRenderer {
     static let pixelFormat = MTLPixelFormat.bgra8Unorm
+    /// How large cloud pictures are beside the screen. Clouds are soft, and they are most of the GPU's
+    /// work, which grows with the square of this. Everything else is drawn at full size.
+    nonisolated static let cloudScale = 0.5
 
     let device: any MTLDevice
     private let queue: any MTLCommandQueue
@@ -235,7 +238,8 @@ private struct Pictures {
 
     init(width: Int, height: Int, device: any MTLDevice) throws {
         // A little wider than the screen, so a finished picture can slide.
-        let cloudWidth = Int((Double(width) * 1.1).rounded()), cloudHeight = Int((Double(height) * 1.1).rounded())
+        let scale = 1.1 * BackgroundRenderer.cloudScale
+        let cloudWidth = Int((Double(width) * scale).rounded()), cloudHeight = Int((Double(height) * scale).rounded())
         clouds = try (0 ..< CloudSchedule.textureCount).map { _ in
             try device.texture(.rgba16Float, width: cloudWidth, height: cloudHeight, usage: [.renderTarget, .shaderRead])
         }
