@@ -8,7 +8,10 @@ from a CDN.
 
 ## Decisions
 
-- **Look:** a procedural sky with raymarched clouds, plus rain on glass for wet conditions. No photos.
+- **Look:** a procedural sky with raymarched clouds, plus rain on glass for wet conditions. No photo
+  backdrops: scenery is rendered from 3D scenes, some of whose surfaces and plants are photo scans.
+- **Scenery:** baked in advance as relightable plates. Shader-drawn land looked too crude (boxy
+  buildings, dots for scrub).
 - **Region:** each place has its own weather, sun height and scenery: coast, mountains, desert,
   city or prairie. The scenery is generic, not a picture of the real place.
 - **Cards:** fully clear, with no tint and no blur, and white text with a soft shadow in light and dark
@@ -27,7 +30,7 @@ value. The shaders read only that value and the clock.
 | Noise: tiling 3D texture | 128³ | Once |
 | Sky: atmospheric scattering | 96 × 192 | When the sun or haze changes |
 | Clouds: raymarched into a still picture | Full, plus 10% margin | An eighth of the picture per frame |
-| Land: terrain, skyline, trees, grass | Full | Once after a change, then refined for 60 frames and cached |
+| Land: relights the scenery plate | Full | Once after a change, then cached |
 | Scene: sky, clouds, stars, sea, fog, rain, snow, lightning | Full | Every frame |
 | Finish: glass drops, calm, tone mapping | Full | Every frame |
 
@@ -36,6 +39,27 @@ build; finished pictures slide with the wind and cross-fade, which stays sharp a
 
 Rendering is capped at 30 fps, and Reduce Motion shows a still. Lightning is a soft pulse, at most
 once every 7 seconds.
+
+## Scenery plates
+
+Each file in `plates/` holds one scene as compressed layers instead of a finished picture: colour, surface
+direction, distance, coverage, sky light, lit windows, glass, and sunlight from three sun heights on
+each side. The land shader combines them with the live sky, so one plate serves every hour and every
+kind of weather: haze by distance, snow on what faces up, wet ground, glass that mirrors the sky,
+windows that light up at dusk. It is a handful of texture reads, drawn only when something changes.
+
+The scenes are in `tools/bake/`. To rebuild them (needs Google Chrome and ffmpeg; the cache takes
+about 1 GB, so keep it outside the repo):
+
+```bash
+node tools/fetch_assets.mjs ~/weather-assets
+node tools/bake.mjs ~/weather-assets city          # or desert, coast, mountains, prairie
+node tools/bake.mjs ~/weather-assets city draft=1  # half size and noisy, for trying changes
+```
+
+Sources: scanned plants, rocks and ground from Poly Haven (CC0), building facades from ambientCG
+(CC0), and elevation for the Tetons, Monument Valley and Point Sur from Terrain Tiles on AWS, whose
+US data comes from the USGS. Check that set's attribution wording before shipping.
 
 ## URL options
 
@@ -71,12 +95,14 @@ shipping, confirm the second one's licence and credit it in About.
   cover and visibility can then replace the preset `cover` and `fog` values.
 - `Condition` merges flurries, snow and blizzard, so snow strength needs the raw condition or
   the precipitation intensity.
+- The plates ship as image files in the app bundle; the land shader reads the same layers.
 - The GLSL passes become MSL in one Metal view behind the cards. Pause it when the app is inactive,
   and show a still for Reduce Motion and Low Power Mode.
 - Measure frame time and battery use on a real iPhone. Desktop frame rates say nothing about either.
 
 ## Simplifications
 
+- Trees and grass don't sway; only sky, water, rain and snow move.
 - The moon is always full and opposite the sun.
 - The camera pans to keep a low sun in view, so sun height is real but compass direction is not.
 - The time slider is solar time, not the place's clock time.

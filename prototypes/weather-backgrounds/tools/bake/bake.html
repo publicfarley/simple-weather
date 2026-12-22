@@ -1,0 +1,23 @@
+<!doctype html><meta charset="utf-8"><title>Plate baker</title>
+<script type="importmap">{"imports":{"three":"/cache/package/build/three.module.js","three/addons/":"/cache/package/examples/jsm/"}}</script>
+<script type="module">
+const post = (path, body) => fetch(path, { method: 'POST', body });
+const fail = e => post('/fail', String(e?.stack ?? e)); addEventListener('error', e => fail(e.error ?? e.message)); addEventListener('unhandledrejection', e => fail(e.reason));
+const options = Object.fromEntries(new URLSearchParams(location.search)), start = performance.now(), log = text => post('/log', `${((performance.now() - start) / 1000).toFixed(1)}s ${text}`);
+const THREE = await import('three'), core = await import('./core.js'), { build } = await import(`./${options.scene}.js`);
+const save = (name, w, h, channels, value) => { const p = new Uint8Array(w * h * channels); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) for (let c = 0; c < channels; c++) p[(y * w + x) * channels + c] = Math.round(255 * core.clamp(value((h - 1 - y) * w + x, c), 0, 1)); return post(`/${name}?w=${w}&h=${h}&c=${channels}`, p); };
+const made = await build({ options, log, save });
+if (made) {
+  const draft = options.draft === '1', { TOP = .5, ASPECT = 2400 / 1792 } = made, fullH = draft ? 896 : 1792, fullW = Math.round(fullH * ASPECT), w = fullW, h = Math.round(fullH * TOP);
+  const camera = new THREE.PerspectiveCamera(core.FOV, fullW / fullH, made.near, made.far); camera.position.copy(made.eye); camera.rotation.x = core.PITCH; camera.updateMatrixWorld(true);
+  await log('scene ready');
+  let last = performance.now(); const b = await core.capture(made.scene, camera, core.viewJitter(camera, fullW, fullH, 0, fullH - h, w, h), w, h, made.boxes, { ...(draft ? { samples: 12, sun: 6, sky: 40 } : { samples: 40, sun: 20, sky: 120 }), onStep: async t => { if (performance.now() - last > 8000) { last = performance.now(); await log(t); } } });
+  const { cover } = b, L = b.light; await log('captured'); core.bleed(w, h, b.colour, [b.colour, b.normal, b.extra, ...L]);
+  const root = x => Math.sqrt(Math.max(x, 0));
+  await save('colour', w, h, 3, (i, c) => root(b.colour[i * 4 + c])); await save('normal', w, h, 3, (i, c) => c === 2 ? 1 - b.normal[i * 4 + 2] : b.normal[i * 4 + c]);
+  await save('cover', w, h, 1, i => cover[i]); await save('depth', w, h, 1, i => b.extra[i * 4]);
+  for (const [name, get] of [['glow', i => root(b.normal[i * 4 + 3])], ['gloss', i => b.extra[i * 4 + 1]]]) { let any = false; for (let i = 0; i < w * h && !any; i++) any = get(i) > .02; if (any) await save(name, w, h, 1, get); }
+  await save('sky', w, h, 1, i => root(L[core.SUNS.length][i * 4]) * .9); for (let s = 0; s < core.SUNS.length; s++) await save('sun' + s, w, h, 1, i => root(L[s][i * 4]) * .9);
+  await post('/done', JSON.stringify({ width: w, height: h, top: TOP, aspect: ASPECT, suns: core.SUNS, ...(made.info ?? {}) }));
+} else await post('/done', JSON.stringify({ picture: true }));
+</script>
