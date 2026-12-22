@@ -216,8 +216,11 @@ enum DashboardColumns: Equatable {
     }
 }
 
+// AppEnvironment.preview exists only in Debug builds.
+#if DEBUG
 #Preview {
     @Previewable @State var showingAbout = false
     WeatherContentView(showingAbout: $showingAbout)
         .environment(Store<AppFeature>(initial: .init(), environment: .preview))
 }
+#endif
