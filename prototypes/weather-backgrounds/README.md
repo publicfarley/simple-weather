@@ -11,9 +11,11 @@ from a CDN.
 - **Look:** a procedural sky with raymarched clouds, plus rain on glass for wet conditions. No photos.
 - **Region:** each place has its own weather, sun height and scenery: coast, mountains, desert,
   city or prairie. The scenery is generic, not a picture of the real place.
-- **Cards:** fully clear, with no tint and no blur, and white text with a soft shadow in light and dark
-  mode. Text over bright cloud or snow can fall below the 4.5:1 contrast guideline, so the app
-  should bring back a tint when Increase Contrast or Reduce Transparency is on.
+- **Cards:** fully clear until text needs help. `keepReadable` measures the picture behind every run
+  of text five times a second. If any falls below 4.5:1 (7:1 with Increase Contrast), it picks white
+  or dark text for the screen, then blurs the failing card and adds the smallest tint that passes.
+  During lightning it checks every frame. Help arrives at once and fades slowly, so drifting cloud
+  and lightning don't make cards flicker.
 - **Engine:** Three.js for the prototype only. The app uses Metal, so it keeps to system frameworks.
 - **Prominence:** subtle, with the scenery low and mostly behind the cards. The Calm slider sets how far it recedes.
 
@@ -62,6 +64,8 @@ shipping, confirm the second one's licence and credit it in About.
 
 ## Porting to the app
 
+- `contrast` and `tintNeeded` become pure Swift too. The Metal view supplies the measurements by
+  reading back a small copy of each frame, without waiting on the GPU.
 - `pickBiome` becomes pure Swift in `WeatherCore`; the app target loads the grid and passes it in.
 - `CONDITIONS`, `sunElevation` and `sceneValues` become pure Swift in `WeatherCore`, with tests.
 - `WeatherSnapshot` should also copy cloud cover, visibility and daylight from WeatherKit. Cloud
