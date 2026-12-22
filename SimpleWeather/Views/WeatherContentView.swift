@@ -169,7 +169,7 @@ struct WeatherContentView: View {
                                 .padding(.top, isTwoColumn ? 0 : nil)
                         } else {
                             Text("Forecast data is currently unavailable.")
-                                .foregroundColor(.secondary)
+                                .foregroundStyle(.cardSecondary)
                                 .padding()
                         }
                     }
@@ -197,6 +197,7 @@ struct WeatherContentView: View {
         .onGeometryChange(for: DashboardColumns.self) { proxy in
             DashboardColumns(width: proxy.size.width)
         } action: { dashboardColumns = $0 }
+        .weatherBackground(data.current.scene, at: store.state.places.selected?.coordinate)
     }
 }
 

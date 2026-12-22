@@ -7,7 +7,7 @@ struct ForecastView: View {
         VStack(alignment: .leading, spacing: 0) {
             if dailyForecasts.isEmpty {
                 Text("Forecast data is not available.")
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.cardSecondary)
                     .padding()
             } else {
                 ForEach(dailyForecasts) { forecast in
@@ -22,8 +22,7 @@ struct ForecastView: View {
             }
         }
         .padding(.vertical, 8)
-        .background(.regularMaterial)
-        .cornerRadius(15)
+        .weatherCard()
     }
 }
 
@@ -38,11 +37,11 @@ private extension ForecastView {
     static var previewForecastData: [DailyForecast] {
         (0..<7).map { i in
             DailyForecast(
-                date: Calendar.current.date(byAdding: .day, value: i, to: Date())!,
+                date: Date().addingTimeInterval(Double(i) * 86400),
                 highTemperature: Measurement(value: Double.random(in: 15...25), unit: .celsius),
                 lowTemperature: Measurement(value: Double.random(in: 5...15), unit: .celsius),
-                conditionSymbolName: ["sun.max.fill", "cloud.fill", "cloud.rain.fill", "cloud.snow.fill"].randomElement()!,
-                conditionDescription: ["Sunny", "Cloudy", "Rainy", "Snowy"].randomElement()!,
+                conditionSymbolName: ["sun.max.fill", "cloud.fill", "cloud.rain.fill", "cloud.snow.fill"][i % 4],
+                conditionDescription: ["Sunny", "Cloudy", "Rainy", "Snowy"][i % 4],
                 precipitationChance: Double.random(in: 0...1),
                 precipitationChanceToday: i == 0 ? Double.random(in: 0...0.5) : nil
             )

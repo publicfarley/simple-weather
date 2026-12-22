@@ -14,7 +14,7 @@ struct DailyForecastRowView: View {
             // Weather icon
             Image(systemName: forecast.conditionSymbolName)
                 .symbolRenderingMode(.monochrome)
-                .foregroundColor(.secondary)
+                .foregroundStyle(.cardSecondary)
                 .font(.title3)
                 .frame(width: 30, alignment: .center)
                 .accessibilityLabel(Text(forecast.conditionDescription))
@@ -28,16 +28,16 @@ struct DailyForecastRowView: View {
                     .lineLimit(1)
                 
                 Text("•")
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.cardSecondary)
                 
                 Text("\(Int(forecast.lowTemperature.value.rounded()))")
                     .font(.subheadline)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.cardSecondary)
                     .lineLimit(1)
                 
                 Text(forecast.highTemperature.unit.symbol)
                     .font(.caption2)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.cardSecondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .minimumScaleFactor(0.7)
@@ -47,12 +47,12 @@ struct DailyForecastRowView: View {
                 let precipChance = forecast.precipitationChanceToday ?? forecast.precipitationChance
                 Image(systemName: "drop.fill")
                     .accessibilityHidden(true)
-                    .foregroundColor(precipChance > 0 ? .blue : .secondary)
+                    .foregroundStyle(precipChance > 0 ? .rainChance : .cardSecondary)
                     .imageScale(.small)
                     .frame(width: 15, alignment: .center)
                 Text("\(Int(precipChance * 100))%")
                     .font(.caption2)
-                    .foregroundColor(precipChance > 0 ? .blue : .secondary)
+                    .foregroundStyle(precipChance > 0 ? .rainChance : .cardSecondary)
                     .lineLimit(1)
                     .frame(width: 38, alignment: .trailing)
             }

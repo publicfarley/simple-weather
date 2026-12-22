@@ -27,12 +27,12 @@ struct CurrentWeatherView: View {
             HStack(spacing: 4) {
                 Image(systemName: "location.fill")
                     .font(.subheadline)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.cardSecondary)
                     .accessibilityHidden(true)
                 
                 Text(locationName)
                     .font(.subheadline)
-                    .foregroundColor(.secondary)
+                    .foregroundStyle(.cardSecondary)
             }
 
             HStack(alignment: .center, spacing: 8) {
@@ -58,7 +58,7 @@ struct CurrentWeatherView: View {
 
             Text("Feels like: \(currentWeather.feelsLikeTemperature.roundedUp().formatted(.measurement(width: .abbreviated, usage: .weather, numberFormatStyle: .number.precision(.fractionLength(0)))))")
                 .font(.callout)
-                .foregroundColor(.secondary)
+                .foregroundStyle(.cardSecondary)
                 .minimumScaleFactor(0.8)
 
             // Wind Speed and Direction
@@ -70,7 +70,7 @@ struct CurrentWeatherView: View {
                 }
             }
             .font(.callout)
-            .foregroundColor(.secondary)
+            .foregroundStyle(.cardSecondary)
 
             // Humidity
             HStack {
@@ -78,7 +78,7 @@ struct CurrentWeatherView: View {
                 Text("Humidity: \(currentWeather.humidityFraction, format: .percent.precision(.fractionLength(0)))")
             }
             .font(.callout)
-            .foregroundColor(.secondary)
+            .foregroundStyle(.cardSecondary)
 
             // UV Index
             HStack {
@@ -86,7 +86,7 @@ struct CurrentWeatherView: View {
                 Text("UV Index: \(currentWeather.uvIndexValue) (\(currentWeather.uvIndexCategory))")
             }
             .font(.callout)
-            .foregroundColor(.secondary)
+            .foregroundStyle(.cardSecondary)
 
             // Precipitation
             HStack {
@@ -100,14 +100,13 @@ struct CurrentWeatherView: View {
                 }
             }
             .font(.callout)
-            .foregroundColor(.secondary)
+            .foregroundStyle(.cardSecondary)
 
             // More details will be added here for other sub-tasks
             
         }
         .padding()
-        .background(.regularMaterial)
-        .cornerRadius(15)
+        .weatherCard()
     }
 }
 

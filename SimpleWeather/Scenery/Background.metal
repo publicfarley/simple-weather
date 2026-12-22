@@ -1,0 +1,413 @@
+// The live weather background, ported from prototypes/weather-backgrounds/index.html.
+//
+// `uv` runs from the bottom left, as in the prototype. Textures store the top row first, so read them
+// through `at(uv)`. Rain, snow, lightning, glass and the sea are not ported yet.
+#include <metal_stdlib>
+using namespace metal;
+
+constant float FOV = 0.5774;        // tan(60° / 2)
+constant float PITCH = 0.30;        // looking up about 17°
+constant float OVERSCAN = 1.10;     // cloud pictures are wider than the screen so they can slide
+constant float CLOUD_BASE = 1.3;    // km
+constant float HORIZON = 0.232;     // where that puts the horizon, in uv.y
+
+constexpr sampler smooth(filter::linear, mip_filter::linear, address::clamp_to_edge);
+constexpr sampler tiling(filter::linear, address::repeat);
+constexpr sampler mirrored(filter::linear, mip_filter::linear, s_address::mirrored_repeat, t_address::clamp_to_edge);
+
+/// Must match `SceneUniforms` in BackgroundRenderer.swift, field for field.
+struct Scene {
+    float3 sunDirection, moonDirection, lightDirection, lightColor, plateWeights;
+    float2 slideFrom, slideTo, drift, size;
+    float cloudMix, night, exposure, aspect, plateSide, hasPlate, cover, dark, fog, time, calm, dimming;
+};
+
+/// Must match `CloudUniforms` in BackgroundRenderer.swift.
+struct CloudPass {
+    float2 drift, size;
+    uint tile, round;
+};
+
+struct Fragment {
+    float4 position [[position]];
+    float2 uv;
+};
+
+vertex Fragment fullScreen(uint id [[vertex_id]]) {
+    float2 uv = float2((id << 1) & 2, id & 2);
+    return { float4(uv * 2 - 1, 0, 1), uv };
+}
+
+// MARK: - Shared
+
+static float2 at(float2 uv) { return float2(uv.x, 1 - uv.y); }
+
+static float3 rayDirection(float2 uv, float aspect) {
+    float2 p = (uv * 2 - 1) * FOV * float2(aspect, 1);
+    float c = cos(PITCH), s = sin(PITCH);
+    return normalize(float3(p.x, p.y * c + s, c - p.y * s));
+}
+
+static float2 directionToUV(float3 r, float aspect) {
+    float c = cos(PITCH), s = sin(PITCH);
+    return float2(r.x, r.y * c - r.z * s) / max(r.y * s + r.z * c, .05) / (FOV * float2(aspect, 1)) * .5 + .5;
+}
+
+static float hash(float2 p) {
+    float3 q = fract(p.xyx * .1031);
+    q += dot(q, q.yzx + 33.33);
+    return fract((q.x + q.y) * q.z);
+}
+
+static float3 hash3(float2 p) {
+    float3 q = fract(p.xyx * float3(.1031, .1030, .0973));
+    q += dot(q, q.yxz + 33.33);
+    return fract((q.xxy + q.yzz) * q.zyx);
+}
+
+/// Color of the air near the ground: what distance fades into.
+static float3 airColor(float x, constant Scene &scene, texture2d<float> skyMap) {
+    float3 horizon = skyMap.sample(smooth, at(float2(x, HORIZON + .02)), level(0)).rgb;
+    float3 grey = dot(horizon, float3(.3, .5, .2)) * float3(.93, .98, 1.05);
+    float3 air = mix(horizon, grey, smoothstep(.3, .9, scene.cover) * .8);
+    return air * mix(1.0, .34, smoothstep(.55, 1.0, scene.cover) * (.45 + .55 * scene.dark));
+}
+
+static float hazePerKm(float fog) { return .028 + fog * fog * 1.7; }
+
+// MARK: - Noise, drawn once
+
+static float3 noiseHash(float3 p) {
+    p = fract(p * float3(.1031, .1030, .0973));
+    p += dot(p, p.yxz + 33.33);
+    return fract((p.xxy + p.yxx) * p.zyx);
+}
+
+static float worley(float3 p, float n) {
+    p *= n;
+    float3 i = floor(p), f = fract(p);
+    float nearest = 1;
+    for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) for (int z = -1; z <= 1; z++) {
+        float3 o = float3(x, y, z), cell = i + o;
+        float3 r = o + noiseHash(cell - n * floor(cell / n) + n * 7) - f;
+        nearest = min(nearest, dot(r, r));
+    }
+    return 1 - sqrt(nearest);
+}
+
+static float gradient(float3 i, float3 f, float3 o, float n) {
+    float3 cell = i + o;
+    return dot(noiseHash(cell - n * floor(cell / n) + n * 3) * 2 - 1, f - o);
+}
+
+static float perlin(float3 p, float n) {
+    p *= n;
+    float3 i = floor(p), f = fract(p), u = f * f * f * (f * (f * 6 - 15) + 10);
+    float2 e = float2(0, 1);
+    return mix(mix(mix(gradient(i, f, e.xxx, n), gradient(i, f, e.yxx, n), u.x),
+                   mix(gradient(i, f, e.xyx, n), gradient(i, f, e.yyx, n), u.x), u.y),
+               mix(mix(gradient(i, f, e.xxy, n), gradient(i, f, e.yxy, n), u.x),
+                   mix(gradient(i, f, e.xyy, n), gradient(i, f, e.yyy, n), u.x), u.y), u.z);
+}
+
+static float fbm(float3 p, float n) {
+    return (perlin(p, n) + .5 * perlin(p, n * 2) + .25 * perlin(p, n * 4) + .125 * perlin(p, n * 8)) * .75 + .5;
+}
+
+/// Tiling 3D noise. r: billowy base, g: fine detail, b: smooth and low frequency.
+kernel void makeNoise(texture3d<float, access::write> noise [[texture(0)]], uint3 id [[thread_position_in_grid]]) {
+    float3 p = (float3(id) + .5) / float(noise.get_width());
+    float cells = worley(p, 4) * .6 + worley(p, 8) * .28 + worley(p, 16) * .12;
+    float detail = worley(p, 6) * .55 + worley(p, 12) * .3 + worley(p, 24) * .15;
+    noise.write(float4(saturate(mix(fbm(p, 4), cells, .55)), detail, saturate(fbm(p, 2)), 1), id);
+}
+
+// MARK: - Sky
+
+constant float EARTH = 6360, AIR_TOP = 6430;    // km
+constant float3 RAYLEIGH = float3(5.8e-3, 13.5e-3, 33.1e-3), OZONE = float3(.65e-3, 1.88e-3, .085e-3);
+
+static float distanceToSphere(float3 origin, float3 ray, float radius) {
+    float b = dot(origin, ray), h = b * b - dot(origin, origin) + radius * radius;
+    return h < 0 ? -1 : -b + sqrt(h);
+}
+
+static bool hitsGround(float3 origin, float3 ray) {
+    float b = dot(origin, ray), c = dot(origin, origin) - EARTH * EARTH;
+    return b < 0 && b * b - c > 0;
+}
+
+/// Air, dust and ozone at a point.
+static float3 airDensity(float3 p) {
+    float height = max(length(p) - EARTH, 0.0);
+    return float3(exp(-height / 8), exp(-height / 1.2), max(0.0, 1 - abs(height - 25) / 15));
+}
+
+/// Single-scattering atmosphere. Very smooth, so it is drawn tiny.
+fragment float4 drawSky(Fragment in [[stage_in]], constant Scene &scene [[buffer(0)]]) {
+    float3 sun = scene.sunDirection, d = rayDirection(in.uv, scene.aspect);
+    d.y = max(d.y, .004);
+    d = normalize(d);
+    float dust = 4e-3 * (1 + 2 * scene.fog);
+    float3 origin = float3(0, EARTH + .3, 0);
+    float reach = distanceToSphere(origin, d, AIR_TOP), mu = dot(d, sun), g = .78;
+    float airPhase = 3 / (16 * M_PI_F) * (1 + mu * mu);
+    float dustPhase = 3 / (8 * M_PI_F) * ((1 - g * g) * (1 + mu * mu)) / ((2 + g * g) * pow(1 + g * g - 2 * g * mu, 1.5));
+    float3 crossed = 0, fromAir = 0, fromDust = 0, ambient = 0;
+    float previous = 0;
+    for (int i = 0; i < 24; i++) {
+        float t = reach * pow((float(i) + 1) / 24, 2.0), dt = t - previous;
+        float3 p = origin + d * (previous + dt * .5);
+        previous = t;
+        float3 density = airDensity(p) * dt;
+        crossed += density;
+        float3 toSun = 0;
+        float lit = hitsGround(p, sun) ? 0 : 1, stride = distanceToSphere(p, sun, AIR_TOP) / 8;
+        for (int j = 0; j < 8; j++) toSun += airDensity(p + sun * stride * (float(j) + .5)) * stride;
+        float3 viewDepth = RAYLEIGH * crossed.x + dust * 1.1 * crossed.y + OZONE * crossed.z;
+        float3 sunDepth = RAYLEIGH * toSun.x + dust * 1.1 * toSun.y + OZONE * toSun.z;
+        float3 kept = exp(-(viewDepth + sunDepth)) * lit;
+        fromAir += kept * density.x;
+        fromDust += kept * density.y;
+        // Cheap stand-in for multiple scattering; keeps twilight and the horizon from going black.
+        ambient += exp(-viewDepth * .6 - sunDepth * .35) * mix(.25, 1.0, lit) * density.x * smoothstep(-.2, .12, sun.y);
+    }
+    float3 color = 20 * (fromAir * RAYLEIGH * airPhase + fromDust * dust * dustPhase + ambient * RAYLEIGH * .045);
+    float nearHorizon = exp(-max(d.y, 0.0) * 5), up = saturate(d.y);
+    // Single scattering leaves a green cast at the horizon by day; real skies whiten there.
+    color = mix(color, dot(color, float3(.25, .5, .25)) * float3(.90, 1, 1.14), smoothstep(.10, .45, sun.y) * nearHorizon * .9);
+    // Dust reddens a low sun's horizon.
+    color *= mix(float3(1), float3(1, .60, .30), (1 - smoothstep(.02, .17, sun.y)) * smoothstep(-.06, .01, sun.y) * nearHorizon);
+    // Airglow and distant towns.
+    color += scene.night * mix(float3(.0085, .0115, .020), float3(.0022, .0038, .0095), pow(up, .5));
+    // Blue hour: light scattered many times over, which single scattering misses entirely.
+    float blue = smoothstep(-.26, -.03, sun.y) * (1 - smoothstep(-.05, .07, sun.y));
+    color = mix(color, float3(dot(color, float3(.33))), blue * .55);
+    color += blue * mix(float3(.060, .042, .050), float3(.012, .022, .056), pow(up, .4)) * mix(1.0, 3.0, smoothstep(-.12, .0, sun.y));
+    return float4(color, 1);
+}
+
+// MARK: - Clouds
+
+static float cloudThickness(constant Scene &scene) { return mix(1.1, 2.3, max(scene.dark, scene.cover * .4)); }
+
+static float cloudDensity(float3 p, bool fine, float2 drift, constant Scene &scene, texture3d<float> noise) {
+    float h = (p.y - CLOUD_BASE) / cloudThickness(scene);
+    if (h < 0 || h > 1) return 0;
+    float3 q = p + float3(drift.x, 0, drift.y);
+    float region = noise.sample(tiling, float3(q.xz * .055, .37)).b;
+    float base = noise.sample(tiling, q * float3(.21, .30, .21)).r;
+    float n = smoothstep(.22, .74, base) * .68 + smoothstep(.25, .75, region) * .32;
+    // Broken cloud has rounded tops; a full deck is flat and fills the layer.
+    float deck = smoothstep(.6, .95, scene.cover);
+    float top = mix(1 - smoothstep(.25, 1.0, h), 1 - smoothstep(.7, 1.0, h), deck);
+    float shape = smoothstep(0.0, mix(.10, .04, deck), h) * top;
+    float cut = mix(.86, .02, pow(scene.cover, .8));
+    float d = saturate((n * mix(shape, 1.0, deck * .3) - cut) / .42) * shape;
+    if (fine && d > 0) {
+        float e = noise.sample(tiling, q * float3(.83, .95, .83) + float3(0, drift.x * .05, 0)).g;
+        e = mix(1 - e, e, saturate(h * 4));     // wispy base, billowy top
+        float e2 = noise.sample(tiling, q * 2.3).g * .65 + noise.sample(tiling, q * 6.1).g * .35;
+        d = saturate((d - (1 - d) * (1 - e * .7 - e2 * .3) * mix(1.15, .6, deck)) * 1.5);
+    }
+    return d;
+}
+
+static float phase(float mu, float g) { return (1 - g * g) / (4 * M_PI_F * pow(1 + g * g - 2 * g * mu, 1.5)); }
+
+/// Light in rgb, and how much sky shows through in alpha.
+static float4 marchClouds(float2 uv, float2 pixel, constant Scene &scene, constant CloudPass &pass,
+                          texture3d<float> noise, texture2d<float> skyMap) {
+    constexpr int steps = 56;
+    float3 d = rayDirection((uv - .5) * OVERSCAN + .5, scene.aspect);
+    if (d.y <= .012 || scene.cover <= .01) return float4(0, 0, 0, 1);
+
+    float thickness = cloudThickness(scene), start = CLOUD_BASE / d.y, dt = min(thickness / d.y, 14.0) / float(steps);
+    float jitter = fract(52.9829189 * fract(dot(pixel, float2(.06711056, .00583715))) + float(pass.round) * .61803399);
+    float mu = dot(d, scene.lightDirection), sigma = mix(13.0, 24.0, scene.dark);
+    float3 zenith = skyMap.sample(smooth, at(float2(.5, .97)), level(0)).rgb;
+    float3 horizon = skyMap.sample(smooth, at(float2(.5, HORIZON + .07)), level(0)).rgb;
+    float3 skyLight = mix(horizon, zenith, .45) * 1.25;
+    // Diffuse daylight that a thick deck still passes down to its base.
+    float3 deckLight = scene.lightColor * max(scene.lightDirection.y, .03) * .055 * mix(1.0, .30, scene.dark);
+    deckLight = mix(float3(dot(deckLight, float3(.3, .5, .2))), deckLight, .55);
+    // The deck's thickness varies, so its underside is mottled rather than flat grey.
+    float3 q = d * (start + dt * 4) + float3(pass.drift.x, 0, pass.drift.y);
+    float mottle = noise.sample(tiling, float3(q.x * .24, .61, q.z * .17)).r * .65
+        + noise.sample(tiling, float3(q.x * .71, .13, q.z * .5)).b * .35;
+    deckLight *= mix(.35, 1.9, 1 - smoothstep(.30, .68, mottle));
+
+    float through = 1, distance = 0, weight = 0;
+    float3 light = 0;
+    for (int i = 0; i < steps; i++) {
+        float t = start + (float(i) + jitter) * dt;
+        float3 p = d * t;
+        float density = cloudDensity(p, true, pass.drift, scene, noise);
+        if (density <= .003) continue;
+        float shade = 0, stride = .09;
+        for (int j = 0; j < 5; j++) {
+            float reach = float(j) * float(j) * .55 + .5;
+            shade += cloudDensity(p + scene.lightDirection * stride * reach, j < 1, pass.drift, scene, noise) * stride * (float(j) + .6);
+        }
+        shade *= sigma;
+        float direct = 0, a = 1, b = 1, g = 1;
+        for (int k = 0; k < 4; k++) {           // octaves approximate multiple scattering
+            direct += b * mix(phase(mu, .72 * g), phase(mu, -.22 * g), .38) * exp(-shade * a);
+            a *= .38;
+            b *= .58;
+            g *= .5;
+        }
+        float h = saturate((p.y - CLOUD_BASE) / thickness);
+        float3 ambient = skyLight * mix(mix(.52, .30, scene.dark), 1.0, h) * mix(1.0, .42, scene.dark * (1 - h))
+            + deckLight * mix(1.35, .55, density);
+        float kept = exp(-sigma * density * dt), added = through * (1 - kept);
+        light += added * (scene.lightColor * direct * .95 + ambient);
+        distance += added * t;
+        weight += added;
+        through *= kept;
+        if (through < .01) {
+            through = 0;
+            break;
+        }
+    }
+    if (weight <= 0) return float4(0, 0, 0, 1);
+    // Aerial perspective: distant cloud dissolves into the sky behind it.
+    float keep = exp(-pow(distance / weight / 21, 1.6));
+    return float4(light * keep, mix(1.0, through, keep));
+}
+
+/// Covers every eighth 16-pixel tile of a cloud picture: those where (x + 3y) % 8 is the pass's tile.
+vertex float4 cloudTiles(uint corner [[vertex_id]], uint id [[instance_id]], constant CloudPass &pass [[buffer(0)]]) {
+    uint groups = (uint(pass.size.x) + 127) / 128, row = id / groups;
+    float2 tile = float2(id % groups * 8 + (pass.tile + 5 * row) % 8, row);
+    float2 place = (tile + float2(corner & 1, corner >> 1)) * 16 / pass.size;
+    return float4(place.x * 2 - 1, 1 - place.y * 2, 0, 1);
+}
+
+/// Refines a still cloud picture. Blending averages each round with the ones before.
+fragment float4 drawClouds(float4 position [[position]], constant Scene &scene [[buffer(0)]], constant CloudPass &pass [[buffer(1)]],
+                           texture3d<float> noise [[texture(0)]], texture2d<float> skyMap [[texture(1)]]) {
+    return marchClouds(at(position.xy / pass.size), position.xy, scene, pass, noise, skyMap);
+}
+
+// MARK: - Land
+
+/// Relights the scenery plate for the current sun, sky and weather. Premultiplied.
+fragment float4 drawLand(Fragment in [[stage_in]], constant Scene &scene [[buffer(0)]], texture2d<float> skyMap [[texture(0)]],
+                         texture2d<float> colorMap [[texture(1)]], texture2d<float> normalMap [[texture(2)]],
+                         texture2d<float> depthMap [[texture(3)]], texture2d<float> leftMap [[texture(4)]],
+                         texture2d<float> rightMap [[texture(5)]]) {
+    constexpr float plateAspect = 2400.0 / 1792.0, plateTop = .5;
+    float2 place = float2((in.uv.x - .5) * scene.aspect / plateAspect + .5, in.uv.y / plateTop);
+    // Sample before any early exit: leaving first breaks texture filtering along the plate's top edge.
+    float4 base = colorMap.sample(mirrored, at(place)), shape = normalMap.sample(mirrored, at(place));
+    float4 more = depthMap.sample(mirrored, at(place));
+    float3 keys = mix(leftMap.sample(mirrored, at(place)).rgb, rightMap.sample(mirrored, at(place)).rgb, scene.plateSide) / .9;
+    float cover = saturate((base.a - .03) / .94);       // drops compression noise in the empty sky
+    if (scene.hasPlate < .5 || place.y > .998 || cover <= 0) return 0;
+
+    float3 d = rayDirection(in.uv, scene.aspect), n = normalize(shape.xyz * 2 - 1 + 1e-4), albedo = base.rgb * base.rgb;
+    float sun = dot(keys * keys, scene.plateWeights), gloss = more.g, km = .002 * exp2(more.r * log2(40 / .002));
+    float sky = more.b / .9;
+    sky *= sky;
+
+    float open = 1 - .97 * smoothstep(.45, .92, scene.cover);
+    float3 dome = mix(skyMap.sample(smooth, at(float2(.5, .85)), level(0)).rgb, airColor(.5, scene, skyMap),
+                      mix(.45, 1.0, smoothstep(.4, .9, scene.cover)));
+    dome *= mix(1.0, 1.9, smoothstep(.5, .95, scene.cover));    // under full cloud the whole sky is the lamp
+    dome *= 1 + 1.2 * scene.night;
+    float3 beam = scene.lightColor / M_PI_F * open * (1 + 2.5 * scene.night);
+    float3 bounce = (beam * max(scene.sunDirection.y, .08) * .8 + dome) * float3(.24, .21, .17) * (.5 - .5 * n.y)
+        * smoothstep(.0, .5, sky + .15);
+    float3 color = albedo * (beam * sun + dome * sky + bounce);
+
+    if (gloss > .02) {      // glass mirrors the live sky
+        float3 r = reflect(d, n);
+        float up = smoothstep(-.12, .06, r.y);
+        r.y = abs(r.y) + .02;
+        r.z = abs(r.z) + .25;
+        float2 to = clamp(directionToUV(normalize(r), scene.aspect), .02, .98);
+        float3 above = mix(skyMap.sample(smooth, at(to), level(0)).rgb, airColor(to.x, scene, skyMap),
+                           .25 + .65 * smoothstep(.4, .9, scene.cover));
+        float3 seen = mix(airColor(.5, scene, skyMap) * .30, above, up);
+        float fresnel = .10 + .90 * pow(1 - saturate(dot(-d, n)), 4.0);
+        color = mix(color, seen, fresnel * gloss * smoothstep(.0, .35, sky + .1));
+        color += beam * gloss * sun * .05;
+    }
+    // Windows light up at dusk and in gloom.
+    float dusk = max(1 - smoothstep(-.06, .12, scene.sunDirection.y), .30 * smoothstep(.6, 1.0, scene.dark) + .15 * scene.fog);
+    float3 lamp = mix(float3(1, .66, .34), float3(.92, .95, 1), step(.72, hash(floor(place * float2(240, 90)))));
+    color += shape.w * shape.w * dusk * lamp * .55 / max(scene.exposure, .3) * 1.6;
+
+    float3 air = airColor(in.uv.x, scene, skyMap) * mix(1.0, .66, smoothstep(.0, .16, d.y) * smoothstep(.5, .9, scene.cover));
+    return float4(mix(air, color, exp(-km * hazePerKm(scene.fog))), 1) * cover;
+}
+
+// MARK: - Scene
+
+/// One finished cloud picture, moved by the wind since it was drawn.
+static float4 slid(texture2d<float> picture, float2 uv, float2 slide, float aspect) {
+    float3 d = rayDirection(uv, aspect);
+    if (d.y > .02) uv = directionToUV(d * (CLOUD_BASE * 1.2 / d.y) + float3(slide.x, 0, slide.y), aspect);
+    return picture.sample(smooth, at(clamp((uv - .5) / OVERSCAN + .5, .001, .999)), level(0));
+}
+
+/// Sky, clouds, stars, moon, sun, fog and land. Linear HDR.
+fragment float4 drawScene(Fragment in [[stage_in]], constant Scene &scene [[buffer(0)]], texture2d<float> skyMap [[texture(0)]],
+                          texture2d<float> cloudsFrom [[texture(1)]], texture2d<float> cloudsTo [[texture(2)]],
+                          texture2d<float> landMap [[texture(3)]], texture3d<float> noise [[texture(4)]]) {
+    float2 uv = in.uv;
+    float3 d = rayDirection(uv, scene.aspect), sky = skyMap.sample(smooth, at(uv), level(0)).rgb;
+    float4 clouds = mix(slid(cloudsFrom, uv, scene.slideFrom, scene.aspect), slid(cloudsTo, uv, scene.slideTo, scene.aspect), scene.cloudMix);
+    float broken = 1 - smoothstep(.6, .95, scene.cover);
+
+    if (scene.night > .01) {
+        // Stars, in direction space so they hold still.
+        float2 p = d.xy / (1 + d.z) * 190;
+        float3 h = hash3(floor(p));
+        float star = step(.965, h.x) * (1 - smoothstep(.0, .16, length(fract(p) - .3 - .4 * h.yz))) * pow(h.y, 3.0);
+        sky += star * scene.night * .30 * smoothstep(.02, .45, d.y) * (.85 + .15 * sin(scene.time * (1 + 3 * h.z) + h.x * 90))
+            * mix(float3(1, .85, .7), float3(.75, .87, 1), h.z);
+        float angle = acos(clamp(dot(d, scene.moonDirection), -1.0, 1.0));
+        float mare = noise.sample(tiling, float3((d.xy - scene.moonDirection.xy) * 9 + .3, .2)).b;
+        float disc = (1 - smoothstep(.0195, .0215, angle)) * mix(.16, .42, smoothstep(.3, .7, mare));
+        sky += scene.night * float3(.85, .92, 1) * pow(clouds.a, 1.5) * broken * (disc + .010 * exp(-angle * 11));
+    }
+    float angle = acos(clamp(dot(d, scene.sunDirection), -1.0, 1.0));
+    sky += scene.lightColor * (1 - scene.night) * smoothstep(-.03, .01, scene.sunDirection.y) * pow(clouds.a, 5.0) * broken
+        * ((1 - smoothstep(.0095, .0125, angle)) * 3 + .10 * exp(-angle * 26));
+    float3 color = sky * clouds.a + clouds.rgb;
+
+    // Scattered light between here and the clouds.
+    float3 air = airColor(uv.x, scene, skyMap);
+    float wisps = noise.sample(tiling, float3(uv.x * scene.aspect * .32 + scene.drift.x * .22, uv.y * .5, scene.time * .006)).b;
+    float amount = scene.fog * mix(1.0, .55 + .9 * wisps, scene.fog);
+    color = mix(color, air, saturate(1 - exp(-amount * amount * 1.5 / (max(d.y, 0.0) + .10) - amount * .18)));
+
+    float4 land = landMap.sample(smooth, at(uv), level(0));
+    color = color * (1 - land.a) + land.rgb;
+    // Mist in front of the land.
+    color = mix(color, air, land.a * scene.fog * .35 * wisps);
+    return float4(max(color, 0.0), 1);
+}
+
+// MARK: - Finish
+
+static float3 toneMap(float3 x) { return saturate((x * (2.51 * x + .03)) / (x * (2.43 * x + .59) + .14)); }
+
+/// Sharpening, calm, tone mapping and grain. The output is sRGB.
+fragment float4 finish(Fragment in [[stage_in]], constant Scene &scene [[buffer(0)]], texture2d<float> picture [[texture(0)]]) {
+    float2 place = at(in.uv);
+    float smallest = floor(log2(max(scene.size.x, scene.size.y)));
+    float3 color = picture.sample(smooth, place, level(0)).rgb;
+    // Limited so edges don't grow halos.
+    float3 around = picture.sample(smooth, place, level(1.3)).rgb;
+    color = max(color + clamp((color - around) * .55, -around * .25 / (1 + around * scene.exposure * 2), around * .25), 0.0);
+    // Calm: pull towards the scene's own soft average so the background stays behind the cards.
+    color = mix(color, picture.sample(smooth, place, level(smallest - 2)).rgb, scene.calm * .38);
+    color = toneMap(color * scene.exposure * scene.dimming);
+    color = mix(float3(dot(color, float3(.2126, .7152, .0722))), color, 1.10 - scene.calm * .25);
+    color = select(1.055 * pow(max(color, 0.0), 1 / 2.4) - .055, 12.92 * color, color < .0031308);
+    color += (hash(in.position.xy + fract(scene.time) * 61) - .5) * .014;      // hides banding
+    return float4(color, 1);
+}

@@ -1,0 +1,213 @@
+import CoreGraphics
+import Foundation
+import ImageIO
+import Metal
+@testable import SimpleWeather
+import SwiftUI
+import Testing
+import WeatherCore
+
+private final class BundleToken {}
+
+/// Average colors of an image in a coarse grid, top row first.
+struct ColorGrid: Equatable {
+    /// How far any one channel (0...255) may be from the prototype's.
+    static let tolerance = 5.0
+
+    let columns: Int
+    let rows: Int
+    /// RGB, row by row.
+    var values: [Double]
+
+    /// References are prototype stills shrunk to one pixel a cell. To capture one again, open
+    /// `index.html#still=1&bare=1&cards=0&wide=1&place=banff&hour=15&condition=partly` at 402 x 874 points
+    /// and 2x, save the canvas, and scale it to 8 x 16 by area averaging.
+    init(reference name: String) throws {
+        let url = try #require(Bundle(for: BundleToken.self).url(forResource: "reference-\(name)", withExtension: "png"))
+        let source = try #require(CGImageSourceCreateWithURL(url as CFURL, nil))
+        let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        var pixels = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        let space = try #require(image.colorSpace)
+        try pixels.withUnsafeMutableBytes { bytes in
+            let context = try #require(CGContext(data: bytes.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8,
+                                                 bytesPerRow: image.width * 4, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        }
+        (columns, rows) = (image.width, image.height)
+        values = pixels.enumerated().filter { $0.offset % 4 != 3 }.map { Double($0.element) }
+    }
+
+    init(_ picture: Picture, columns: Int, rows: Int) {
+        var sums = [Double](repeating: 0, count: columns * rows * 3), counts = [Double](repeating: 0, count: columns * rows)
+        // Every other pixel is plenty for an average.
+        for row in stride(from: 0, to: picture.height, by: 2) {
+            for column in stride(from: 0, to: picture.width, by: 2) {
+                let cell = row * rows / picture.height * columns + column * columns / picture.width
+                let start = (row * picture.width + column) * 4
+                for channel in 0 ..< 3 { sums[cell * 3 + channel] += Double(picture.bgra[start + 2 - channel]) }
+                counts[cell] += 1
+            }
+        }
+        (self.columns, self.rows) = (columns, rows)
+        values = sums.enumerated().map { $0.element / counts[$0.offset / 3] }
+    }
+
+    func largestDifference(from other: ColorGrid) -> Double { zip(values, other.values).map { abs($0 - $1) }.max() ?? .infinity }
+
+    /// The same grid with each cell taken from another place, or its channels reordered.
+    func rearranged(_ source: (_ column: Int, _ row: Int, _ channel: Int) -> (Int, Int, Int)) -> ColorGrid {
+        var copy = self
+        for row in 0 ..< rows {
+            for column in 0 ..< columns {
+                for channel in 0 ..< 3 {
+                    let (from, fromRow, fromChannel) = source(column, row, channel)
+                    copy.values[(row * columns + column) * 3 + channel] = values[(fromRow * columns + from) * 3 + fromChannel]
+                }
+            }
+        }
+        return copy
+    }
+}
+
+struct Picture: Equatable {
+    let width: Int
+    let height: Int
+    let bgra: [UInt8]
+}
+
+struct StillCase: Sendable, CustomTestStringConvertible {
+    let name: String
+    let biome: Biome
+    let latitude: Double
+    var hour = 15.0
+    var weather = SceneWeather.partlyCloudy
+    var isDark = true
+    var width = 804
+    var height = 1748
+    var testDescription: String { name }
+
+    var values: SceneValues { SceneValues(weather: weather, latitude: latitude, time: SolarTime(dayOfYear: 172, hour: hour), biome: biome) }
+
+    static let mountains = StillCase(name: "mountains", biome: .mountains, latitude: 51.18)
+    static let prairie = StillCase(name: "prairie", biome: .prairie, latitude: 52.13, hour: 23)
+    static let all: [StillCase] = [
+        mountains, prairie,
+        StillCase(name: "light", biome: .mountains, latitude: 51.18, isDark: false),
+        StillCase(name: "wide", biome: .mountains, latitude: 51.18, width: 1194, height: 834),
+        StillCase(name: "overcast", biome: .mountains, latitude: 51.18, weather: .overcast),
+        StillCase(name: "desert", biome: .desert, latitude: 25.20, hour: 17.8),
+        StillCase(name: "clear", biome: .desert, latitude: 25.20, weather: .clear),
+        StillCase(name: "fog", biome: .prairie, latitude: 52.13, weather: .fog)
+    ]
+}
+
+@Suite("Background renderer")
+@MainActor
+struct BackgroundRendererTests {
+    private func still(_ scene: StillCase, with renderer: BackgroundRenderer) async throws -> Picture {
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: BackgroundRenderer.pixelFormat, width: scene.width,
+                                                                  height: scene.height, mipmapped: false)
+        descriptor.usage = .renderTarget
+        descriptor.storageMode = .shared
+        let target = try #require(renderer.device.makeTexture(descriptor: descriptor))
+        try renderer.drawStill(scene.values, clock: SceneClock(), style: BackgroundStyle(isDark: scene.isDark), into: target)
+        await renderer.finish()
+        var pixels = [UInt8](repeating: 0, count: scene.width * scene.height * 4)
+        pixels.withUnsafeMutableBytes { bytes in
+            if let start = bytes.baseAddress {
+                target.getBytes(start, bytesPerRow: scene.width * 4, from: MTLRegionMake2D(0, 0, scene.width, scene.height), mipmapLevel: 0)
+            }
+        }
+        return Picture(width: scene.width, height: scene.height, bgra: pixels)
+    }
+
+    private func renderer(for biome: Biome?) async throws -> BackgroundRenderer {
+        let renderer = try BackgroundRenderer()
+        if let biome { try renderer.setPlate(await SceneryPlate.load(biome)) }
+        return renderer
+    }
+
+    @Test("a still matches the prototype", arguments: StillCase.all)
+    func matchesPrototype(scene: StillCase) async throws {
+        let reference = try ColorGrid(reference: scene.name)
+        let picture = try await still(scene, with: renderer(for: scene.biome))
+        let grid = ColorGrid(picture, columns: reference.columns, rows: reference.rows)
+        let difference = grid.largestDifference(from: reference)
+        #expect(difference <= ColorGrid.tolerance)
+    }
+
+    @Test("the comparison would notice a wrong picture")
+    func sensitivity() async throws {
+        let reference = try ColorGrid(reference: "mountains"), renderer = try await renderer(for: .mountains)
+        func grid(_ scene: StillCase, _ renderer: BackgroundRenderer) async throws -> ColorGrid {
+            try await ColorGrid(still(scene, with: renderer), columns: 8, rows: 16)
+        }
+        let right = try await grid(.mountains, renderer)
+        #expect(right.largestDifference(from: reference) <= ColorGrid.tolerance)
+
+        var cloudless = StillCase.mountains
+        cloudless.weather = SceneWeather(cloudCover: 0, darkness: 0.10, fog: 0.06, windSpeed: 4)
+        let wrong = try await [
+            "upside down": right.rearranged { ($0, 15 - $1, $2) },
+            "mirrored": right.rearranged { (7 - $0, $1, $2) },
+            "red and blue swapped": right.rearranged { ($0, $1, 2 - $2) },
+            "no clouds": grid(cloudless, renderer),
+            "no land": grid(.mountains, self.renderer(for: nil))
+        ]
+        for (name, grid) in wrong { #expect(grid.largestDifference(from: reference) > ColorGrid.tolerance * 2, "\(name)") }
+    }
+
+    @Test("nothing is left over from the scene before")
+    func noStaleCaches() async throws {
+        var small = StillCase.mountains
+        (small.width, small.height) = (400, 300)
+        let night = try await still(.prairie, with: renderer(for: .prairie))
+
+        let used = try await renderer(for: .mountains)
+        _ = try await still(small, with: used)
+        try used.setPlate(await SceneryPlate.load(.prairie))
+        #expect(try await still(.prairie, with: used) == night, "after another scene, scenery and size")
+
+        let bare = try await renderer(for: nil)
+        _ = try await still(.prairie, with: bare)
+        try bare.setPlate(await SceneryPlate.load(.prairie))
+        #expect(try await still(.prairie, with: bare) == night, "after a frame without scenery")
+
+        var light = StillCase.prairie
+        light.isDark = false
+        #expect(try await still(light, with: bare) == still(light, with: renderer(for: .prairie)), "after a change of appearance")
+    }
+
+    @Test("without scenery the sky is still drawn")
+    func noPlate() async throws {
+        let with = try await ColorGrid(still(.mountains, with: renderer(for: .mountains)), columns: 8, rows: 16)
+        let without = try await ColorGrid(still(.mountains, with: renderer(for: nil)), columns: 8, rows: 16)
+        let differences = zip(with.values, without.values).map { abs($0 - $1) }
+        #expect(differences.prefix(4 * 8 * 3).allSatisfy { $0 <= 3 }, "top quarter")
+        #expect(differences.suffix(4 * 8 * 3).contains { $0 > 20 }, "bottom quarter")
+    }
+}
+
+@Suite("Background playback")
+struct BackgroundPlaybackTests {
+    @Test("moves only when the app is active and nothing asks for calm", arguments: [
+        (true, false, false, BackgroundPlayback.animated),
+        (true, true, false, .still), (true, false, true, .still), (true, true, true, .still),
+        (false, false, false, .paused), (false, true, false, .paused), (false, false, true, .paused), (false, true, true, .paused)
+    ])
+    func playback(isActive: Bool, reduceMotion: Bool, isLowPower: Bool, expected: BackgroundPlayback) {
+        #expect(BackgroundPlayback(isActive: isActive, reduceMotion: reduceMotion, isLowPower: isLowPower) == expected)
+    }
+
+    /// If each redraw brought a new time, the background would redraw forever.
+    @Test("redrawing within an interval keeps the same time", arguments: [
+        (BackgroundPlayback.animated, 60.0), (.still, 600.0), (.paused, 600.0)
+    ])
+    func sunSchedule(playback: BackgroundPlayback, interval: Double) {
+        let tick = Date(timeIntervalSinceReferenceDate: 1_200_000 * interval)
+        func current(_ date: Date) -> Date? { playback.sunSchedule.entries(from: date, mode: .normal).first { _ in true } }
+        #expect(current(tick.addingTimeInterval(1)) == tick)
+        #expect(current(tick.addingTimeInterval(interval - 1)) == tick)
+        #expect(current(tick.addingTimeInterval(interval + 1)) == tick.addingTimeInterval(interval))
+    }
+}

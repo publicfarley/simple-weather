@@ -53,6 +53,7 @@ struct LocationTabView: View {
                     }
                 }
         }
+        .sceneryBars()
         .sheet(isPresented: $showingLocationList) {
             LocationListView()
                 .environment(store)
@@ -83,6 +84,7 @@ struct LocationTabView: View {
                     .navigationTitle(showingAbout ? "" : title)
                     .navigationBarTitleDisplayMode(.large)
             }
+            .sceneryBars()
         }
         // Side by side in portrait too, rather than the sidebar covering the forecast.
         .navigationSplitViewStyle(.balanced)

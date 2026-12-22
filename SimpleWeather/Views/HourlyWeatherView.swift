@@ -20,8 +20,7 @@ struct HourlyWeatherView: View {
             }
         }
         .padding(.vertical, 8)
-        .background(.regularMaterial)
-        .cornerRadius(15)
+        .weatherCard()
     }
 }
 
@@ -46,13 +45,13 @@ struct HourlyForecastItemView: View {
             Text(isCurrentHour ? "Now" : timeFormatter.string(from: forecast.date))
                 .font(.caption)
                 .fontWeight(isCurrentHour ? .semibold : .regular)
-                .foregroundColor(isCurrentHour ? .primary : .secondary)
+                .foregroundStyle(isCurrentHour ? AnyShapeStyle(.primary) : AnyShapeStyle(.cardSecondary))
                 .frame(minWidth: 40)
             
             // Weather icon
             Image(systemName: forecast.conditionSymbolName)
                 .symbolRenderingMode(.monochrome)
-                .foregroundColor(.secondary)
+                .foregroundStyle(.cardSecondary)
                 .font(.title2)
                 .frame(height: 30)
                 .accessibilityLabel(Text(forecast.conditionDescription))
@@ -61,12 +60,12 @@ struct HourlyForecastItemView: View {
             if forecast.precipitationChance > 0 {
                 HStack(spacing: 2) {
                     Image(systemName: "drop.fill")
-                        .foregroundColor(.blue)
+                        .foregroundStyle(.rainChance)
                         .font(.caption2)
                         .accessibilityHidden(true)
                     Text("\(Int(forecast.precipitationChance * 100))%")
                         .font(.caption2)
-                        .foregroundColor(.blue)
+                        .foregroundStyle(.rainChance)
                 }
                 .frame(minHeight: 16)
             } else {
@@ -81,7 +80,7 @@ struct HourlyForecastItemView: View {
             
             Text(forecast.temperature.unit.symbol)
                 .font(.caption2)
-                .foregroundColor(.secondary)
+                .foregroundStyle(.cardSecondary)
         }
         .frame(width: 60)
         .accessibilityElement(children: .combine)
