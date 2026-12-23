@@ -76,6 +76,30 @@ struct SceneWeatherTests {
     }
 }
 
+@Suite("Weather looks")
+struct WeatherLookTests {
+    @Test("each look is what WeatherKit's condition of that name shows", arguments: WeatherLook.allCases)
+    func matchesLive(look: WeatherLook) {
+        let live = SceneWeather(conditionRaw: look.rawValue, cloudCover: .nan, visibility: .init(value: 20, unit: .kilometers),
+                                windSpeed: .init(value: .nan, unit: .metersPerSecond))
+        #expect(look.weather == live)
+    }
+
+    @Test("every look is different")
+    func distinct() {
+        for (index, look) in WeatherLook.allCases.enumerated() {
+            #expect(!WeatherLook.allCases.dropFirst(index + 1).contains { $0.weather == look.weather }, "\(look)")
+        }
+    }
+
+    @Test("the mixes the prototype never had can be shown", arguments: [
+        (WeatherLook.drizzle, 0.25, 0.0), (.sleet, 0.25, 0.25), (.haze, 0, 0), (.sunShowers, 0.45, 0), (.sunFlurries, 0, 0.25)
+    ])
+    func mixes(look: WeatherLook, rain: Double, snow: Double) {
+        #expect(look.weather.rain == rain && look.weather.snow == snow)
+    }
+}
+
 @Suite("Scene weather from live conditions")
 struct LiveSceneWeatherTests {
     private func look(_ raw: String, cloudCover: Double = 0.5, kilometers: Double = 20, wind: Double = 3) -> SceneWeather {

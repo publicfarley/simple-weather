@@ -1,3 +1,4 @@
+import Accelerate
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -47,7 +48,7 @@ struct SceneryPlate: Equatable, Sendable {
             for (channel, name) in names.enumerated() {
                 guard let name else { continue }
                 let layer = try SceneryImage(file: "\(biome)-\(name).avif", in: bundle).rgba(width: width, height: height)
-                for pixel in stride(from: 0, to: texture.count, by: 4) { texture[pixel + channel] = layer[pixel] }
+                try Pixels.copyRed(of: layer, toChannel: channel, of: &texture, width: width, height: height)
             }
             return texture
         }
@@ -69,9 +70,53 @@ extension BiomeGrid {
     static func load(from bundle: Bundle = .main) async throws -> BiomeGrid {
         let image = try SceneryImage(file: "biome-map.png", in: bundle)
         let greys = try image.grey(width: columns, height: rows)
-        guard greys.allSatisfy({ $0.isMultiple(of: 17) }), let grid = BiomeGrid(cells: greys.map { $0 / 17 })
+        guard let cells = try Pixels.divide(greys, by: 17, width: columns, height: rows), let grid = BiomeGrid(cells: cells)
         else { throw SceneryError.unreadable(image.file) }
         return grid
+    }
+}
+
+/// Work on millions of pixels, done by Accelerate: the same loops in Swift take seconds in Debug builds.
+private enum Pixels {
+    /// Puts the red of an RGBA image in one channel of another.
+    static func copyRed(of source: [UInt8], toChannel channel: Int, of target: inout [UInt8], width: Int, height: Int) throws {
+        let (columns, rows) = (vImagePixelCount(width), vImagePixelCount(height))
+        var red = [UInt8](repeating: 0, count: width * height)
+        try source.withUnsafeBytes { source in
+            try red.withUnsafeMutableBytes { red in
+                try target.withUnsafeMutableBytes { target in
+                    // vImage only reads the source, but its buffers take a mutable pointer.
+                    var from = vImage_Buffer(data: UnsafeMutableRawPointer(mutating: source.baseAddress), height: rows, width: columns,
+                                             rowBytes: width * 4)
+                    var plane = vImage_Buffer(data: red.baseAddress, height: rows, width: columns, rowBytes: width)
+                    var to = vImage_Buffer(data: target.baseAddress, height: rows, width: columns, rowBytes: width * 4)
+                    try check(vImageExtractChannel_ARGB8888(&from, &plane, 0, vImage_Flags(kvImageNoFlags)))
+                    // The mask counts channels from the highest bit.
+                    try check(vImageOverwriteChannels_ARGB8888(&plane, &to, &to, UInt8(0b1000 >> channel), vImage_Flags(kvImageNoFlags)))
+                }
+            }
+        }
+    }
+
+    /// Nil if any value isn't a multiple.
+    static func divide(_ values: [UInt8], by divisor: UInt8, width: Int, height: Int) throws -> [UInt8]? {
+        let (columns, rows) = (vImagePixelCount(width), vImagePixelCount(height))
+        var counts = [vImagePixelCount](repeating: 0, count: 256)
+        var result = [UInt8](repeating: 0, count: values.count)
+        let table = (0 ... 255).map { Pixel_8($0) / divisor }
+        try values.withUnsafeBytes { values in
+            try result.withUnsafeMutableBytes { result in
+                var from = vImage_Buffer(data: UnsafeMutableRawPointer(mutating: values.baseAddress), height: rows, width: columns, rowBytes: width)
+                var to = vImage_Buffer(data: result.baseAddress, height: rows, width: columns, rowBytes: width)
+                try check(vImageHistogramCalculation_Planar8(&from, &counts, vImage_Flags(kvImageNoFlags)))
+                try check(vImageTableLookUp_Planar8(&from, &to, table, vImage_Flags(kvImageNoFlags)))
+            }
+        }
+        return counts.enumerated().allSatisfy { $0.element == 0 || $0.offset % Int(divisor) == 0 } ? result : nil
+    }
+
+    private static func check(_ status: vImage_Error) throws {
+        guard status == kvImageNoError else { throw SceneryError.unreadable("pixels, error \(status)") }
     }
 }
 

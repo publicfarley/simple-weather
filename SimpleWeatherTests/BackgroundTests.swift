@@ -140,9 +140,9 @@ struct BackgroundRendererTests {
     }
 
     private func renderer(for biome: Biome?) async throws -> BackgroundRenderer {
-        let renderer = try BackgroundRenderer()
-        if let biome { try renderer.setPlate(await SceneryPlate.load(biome)) }
-        return renderer
+        let engine = try await BackgroundEngine.load()
+        guard let biome else { return BackgroundRenderer(engine: engine) }
+        return try await BackgroundRenderer(engine: engine, plate: PlateTextures.load(SceneryPlate.load(biome), engine: engine))
     }
 
     @Test("a still matches the prototype", arguments: StillCase.all)
@@ -207,19 +207,13 @@ struct BackgroundRendererTests {
         (small.width, small.height) = (400, 300)
         let night = try await still(.prairie, with: renderer(for: .prairie))
 
-        let used = try await renderer(for: .mountains)
+        let used = try await renderer(for: .prairie)
         _ = try await still(small, with: used)
-        try used.setPlate(await SceneryPlate.load(.prairie))
-        #expect(try await still(.prairie, with: used) == night, "after another scene, scenery and size")
-
-        let bare = try await renderer(for: nil)
-        _ = try await still(.prairie, with: bare)
-        try bare.setPlate(await SceneryPlate.load(.prairie))
-        #expect(try await still(.prairie, with: bare) == night, "after a frame without scenery")
+        #expect(try await still(.prairie, with: used) == night, "after another scene and size")
 
         var light = StillCase.prairie
         light.isDark = false
-        #expect(try await still(light, with: bare) == still(light, with: renderer(for: .prairie)), "after a change of appearance")
+        #expect(try await still(light, with: used) == still(light, with: renderer(for: .prairie)), "after a change of appearance")
     }
 
     @Test("without scenery the sky is still drawn")
@@ -229,6 +223,91 @@ struct BackgroundRendererTests {
         let differences = zip(with.values, without.values).map { abs($0 - $1) }
         #expect(differences.prefix(4 * 8 * 3).allSatisfy { $0 <= 3 }, "top quarter")
         #expect(differences.suffix(4 * 8 * 3).contains { $0 > 20 }, "bottom quarter")
+    }
+}
+
+/// Counts what was loaded, and fails when told to.
+private actor PlateSource {
+    private(set) var loaded: [Biome] = []
+    private var failures: Int
+
+    init(failures: Int = 0) { self.failures = failures }
+
+    func load(_ biome: Biome) throws -> SceneryPlate {
+        loaded.append(biome)
+        if failures > 0 {
+            failures -= 1
+            throw SceneryError.missing("\(biome)")
+        }
+        let blank = [UInt8](repeating: 0, count: SceneryPlate.width * SceneryPlate.height * 4)
+        return SceneryPlate(colour: blank, normal: blank, depth: blank, left: blank, right: blank)
+    }
+}
+
+@MainActor
+@Suite("Scenery library", .serialized)
+struct SceneryLibraryTests {
+    private func library(_ source: PlateSource) -> SceneryLibrary { SceneryLibrary { try await source.load($0) } }
+
+    private func coordinate(_ latitude: Double, _ longitude: Double) throws -> Coordinate {
+        try #require(Coordinate(latitude: latitude, longitude: longitude))
+    }
+
+    @Test("scenery is loaded once, however often it is asked for")
+    func once() async throws {
+        let source = PlateSource(), library = library(source)
+        async let first = library.renderer(for: .desert)
+        async let second = library.renderer(for: .desert)
+        let isShared = try await first === second
+        #expect(!isShared, "each background needs its own renderer")
+        _ = try await library.renderer(for: .desert)
+        #expect(await source.loaded == [.desert])
+    }
+
+    @Test("a failed load is tried again next time")
+    func retry() async throws {
+        let source = PlateSource(failures: 1), library = library(source)
+        await #expect(throws: SceneryError.self) { try await library.renderer(for: .desert) }
+        _ = try await library.renderer(for: .desert)
+        #expect(await source.loaded == [.desert, .desert])
+    }
+
+    @Test("every place's scenery is ready in advance, in order, and scenery no longer needed is released")
+    func prepare() async throws {
+        let source = PlateSource(), library = library(source)
+        let banff = try coordinate(51.18, -115.57), dubai = try coordinate(24.0, 54.5), jasper = try coordinate(52.87, -118.08)
+        let biomes = try await [library.biome(at: banff), library.biome(at: dubai)]
+        #expect(biomes == [.mountains, .desert])
+
+        await library.prepare(for: [banff, dubai, jasper])
+        #expect(await source.loaded == [.mountains, .desert])
+        _ = try await library.renderer(for: .desert)
+        #expect(await source.loaded == [.mountains, .desert], "already there")
+
+        await library.prepare(for: [banff])
+        _ = try await library.renderer(for: .mountains)
+        #expect(await source.loaded == [.mountains, .desert], "still there")
+        _ = try await library.renderer(for: .desert)
+        #expect(await source.loaded == [.mountains, .desert, .desert], "released, so loaded again")
+    }
+
+    @Test("one failure doesn't stop the rest from being prepared")
+    func prepareAfterFailure() async throws {
+        let source = PlateSource(failures: 1), library = library(source)
+        await library.prepare(for: [try coordinate(51.18, -115.57), try coordinate(24.0, 54.5)])
+        #expect(await source.loaded == [.mountains, .desert])
+    }
+
+    @Test("all scenery can be prepared, then only what places need is kept")
+    func prepareAll() async throws {
+        let source = PlateSource(), library = library(source)
+        await library.prepare(for: [try coordinate(51.18, -115.57)])
+        await library.prepareAll()
+        #expect(await Set(source.loaded) == Set(Biome.allCases))
+        #expect(await source.loaded.count == Biome.allCases.count)
+        library.releaseUnneeded()
+        _ = try await library.renderer(for: .mountains)
+        #expect(await source.loaded.count == Biome.allCases.count)
     }
 }
 

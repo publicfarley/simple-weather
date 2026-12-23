@@ -160,6 +160,17 @@ extension AppFeature.State {
         }
     }
 
+    /// The weather to draw behind the selected place. While its forecast loads, the card's summary
+    /// stands in, so the background doesn't wait for it.
+    public var backgroundWeather: SceneWeather? {
+        guard let coordinate = places.selected?.coordinate else { return nil }
+        switch weather.forecasts[coordinate] ?? .idle {
+        case let .loaded(forecast), let .loading(.some(forecast)), let .failed(_, .some(forecast)): return forecast.current.scene
+        case .idle, .loading(.none): return summaries.summaries[coordinate]?.value?.scene
+        case .failed(_, .none): return nil
+        }
+    }
+
     /// What a location card shows: from the full forecast when it is at least as new as the summary,
     /// otherwise the summary's own state.
     public func cardSummary(for coordinate: Coordinate, now: Date) -> LoadState<WeatherSummary> {

@@ -9,6 +9,8 @@ struct MetalBackgroundView: UIViewRepresentable {
     let values: SceneValues
     let style: BackgroundStyle
     let playback: BackgroundPlayback
+    /// Called once, when there is a picture to show.
+    let onFirstFrame: () -> Void
     /// Called once if drawing fails; nothing more is drawn.
     let onFailure: (any Error) -> Void
 
@@ -24,10 +26,11 @@ struct MetalBackgroundView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: MTKView, context: Context) {
-        context.coordinator.update(to: self)
+        let isChanged = context.coordinator.update(to: self)
         view.isPaused = playback != .animated
         view.enableSetNeedsDisplay = playback == .still
-        if playback == .still { view.setNeedsDisplay() }
+        // A still is costly, so it is drawn again only when it would look different.
+        if playback == .still, isChanged { view.setNeedsDisplay() }
     }
 
     @MainActor
@@ -35,12 +38,14 @@ struct MetalBackgroundView: UIViewRepresentable {
         private var shown: MetalBackgroundView
         private var clock = SceneClock()
         private var lastFrame: ContinuousClock.Instant?
+        private var hasDrawn = false
 
         init(_ view: MetalBackgroundView) { shown = view }
 
-        func update(to new: MetalBackgroundView) {
-            if new.values.needsNewClouds(after: shown.values) { new.renderer.restartClouds() }
-            shown = new
+        /// Returns whether the picture changes.
+        func update(to new: MetalBackgroundView) -> Bool {
+            defer { shown = new }
+            return !hasDrawn || new.values != shown.values || new.style != shown.style || new.playback != shown.playback
         }
 
         func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
@@ -58,6 +63,13 @@ struct MetalBackgroundView: UIViewRepresentable {
                     lastFrame = now
                     clock.advance(by: elapsed, windSpeed: shown.values.weather.windSpeed)
                     try shown.renderer.draw(shown.values, clock: clock, style: shown.style, into: drawable.texture, present: drawable)
+                }
+                if !hasDrawn {
+                    hasDrawn = true
+                    Task {
+                        await shown.renderer.finish()
+                        shown.onFirstFrame()
+                    }
                 }
             } catch {
                 view.isPaused = true

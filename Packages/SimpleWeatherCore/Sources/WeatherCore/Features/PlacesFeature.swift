@@ -43,6 +43,12 @@ public enum PlacesFeature: Feature {
             }
             return current ?? saved.first
         }
+
+        /// Every place's coordinate, the selected one first.
+        public var coordinates: [Coordinate] {
+            var seen = Set<Coordinate>()
+            return ([selected, current].compactMap { $0 } + saved).map(\.coordinate).filter { seen.insert($0).inserted }
+        }
     }
 
     public enum Action: Sendable {

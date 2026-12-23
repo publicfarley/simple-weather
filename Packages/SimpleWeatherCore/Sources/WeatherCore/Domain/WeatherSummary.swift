@@ -21,6 +21,8 @@ public struct WeatherSummary: Equatable, Sendable {
     public let conditionDescription: String
     public let symbolName: String
     public let fetchedAt: Date
+    /// How the live background shows this weather.
+    public let scene: SceneWeather
 
     /// Taken from a full forecast; today is the day that contains `now`.
     public init(forecast: Forecast, now: Date) {
@@ -32,6 +34,7 @@ public struct WeatherSummary: Equatable, Sendable {
         conditionDescription = forecast.current.conditionDescription
         symbolName = forecast.current.symbolName
         fetchedAt = forecast.fetchedAt
+        scene = forecast.current.scene
     }
 
     /// Parses the summary response; today is the day that contains `fetchedAt`.
@@ -50,6 +53,7 @@ public struct WeatherSummary: Equatable, Sendable {
         conditionDescription = c.conditionDescription
         symbolName = WeatherSymbols.filledSymbol(for: c.symbolName)
         self.fetchedAt = fetchedAt
+        scene = SceneWeather(conditionRaw: c.conditionRaw, cloudCover: c.cloudCover, visibility: c.visibility, windSpeed: c.windSpeed)
     }
 
     /// The latest day that starts at or before `now` and less than 25 hours before it (25 allows for

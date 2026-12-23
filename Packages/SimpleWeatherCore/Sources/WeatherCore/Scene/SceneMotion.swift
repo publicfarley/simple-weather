@@ -142,11 +142,12 @@ public struct CloudSchedule: Equatable, Sendable {
 }
 
 extension SceneValues {
-    /// Whether cloud pictures drawn for `previous` are wrong for this scene. Otherwise the next
-    /// picture takes on the change by itself.
-    public func needsNewClouds(after previous: SceneValues) -> Bool {
-        let sameLook = weather.cloudCover == previous.weather.cloudCover && weather.darkness == previous.weather.darkness
-            && weather.fog == previous.weather.fog && biome == previous.biome
+    /// Whether this scene should fade in as a picture of its own. Otherwise the picture showing
+    /// `previous` takes on the change by itself: the sun's slow drift, or a change of wind.
+    public func needsNewPicture(after previous: SceneValues) -> Bool {
+        let old = previous.weather
+        let sameLook = weather.cloudCover == old.cloudCover && weather.darkness == old.darkness && weather.fog == old.fog
+            && weather.rain == old.rain && weather.snow == old.snow && weather.storm == old.storm && biome == previous.biome
         // About 4 degrees: more than ten minutes of sun, less than a different time of day.
         let sameLight = (lightDirection * previous.lightDirection).sum() > 0.9975
         return !(sameLook && sameLight)

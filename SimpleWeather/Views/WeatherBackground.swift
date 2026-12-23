@@ -31,16 +31,20 @@ private struct ShowsSceneryKey: PreferenceKey {
 }
 
 extension View {
-    /// Shows the live weather behind this view. It stays plain without a place, or if scenery fails to load.
-    func weatherBackground(_ weather: SceneWeather, at coordinate: Coordinate?) -> some View {
-        modifier(WeatherBackground(weather: weather, coordinate: coordinate))
+    /// Fades the live weather in behind this view. It stays plain without weather or a place, if
+    /// scenery fails to load, or without a `SceneryLibrary` in the environment.
+    func weatherBackground(_ weather: SceneWeather?, at coordinate: Coordinate?) -> some View {
+        modifier(WeatherBackground(subject: weather.flatMap { weather in coordinate.map { .live(weather, $0) } }))
     }
+
+    /// Fades one chosen scene in behind this view, whatever the time.
+    func weatherBackground(_ values: SceneValues) -> some View { modifier(WeatherBackground(subject: .fixed(values))) }
 
     /// Put this on a navigation stack holding a `weatherBackground`, so its title and buttons turn
     /// light while scenery shows.
     func sceneryBars() -> some View { modifier(SceneryBars()) }
 
-    /// The card style for forecasts: a plain material, or fully clear over the live background.
+    /// The card style for forecasts: a plain material, or barely tinted over the live background.
     func weatherCard() -> some View { modifier(WeatherCard()) }
 }
 
@@ -70,39 +74,71 @@ private struct SceneryBars: ViewModifier {
     }
 }
 
-private struct WeatherBackground: ViewModifier {
-    let weather: SceneWeather
-    let coordinate: Coordinate?
+/// What a background shows.
+private enum BackgroundSubject: Equatable {
+    case live(SceneWeather, Coordinate)
+    case fixed(SceneValues)
+}
 
+/// One scene on screen. A new scene is drawn out of sight, then fades in over the one before.
+private struct BackgroundLayer: Identifiable {
+    let renderer: BackgroundRenderer
+    var values: SceneValues
+    var isRevealed = false
+
+    var id: ObjectIdentifier { ObjectIdentifier(renderer) }
+}
+
+private struct WeatherBackground: ViewModifier {
+    private struct Request: Equatable {
+        let subject: BackgroundSubject?
+        let date: Date
+    }
+
+    private static let fade = Animation.easeInOut(duration: 0.8)
+
+    let subject: BackgroundSubject?
+
+    @Environment(SceneryLibrary.self) private var library: SceneryLibrary?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.chosenColorScheme) private var chosenColorScheme
     @State private var isLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
-    @State private var renderer: BackgroundRenderer?
-    @State private var biomes: BiomeGrid?
-    @State private var loadedBiome: Biome?
-    /// Trails what is wanted until its scenery has loaded, so the two change together.
-    @State private var shown: SceneValues?
+    /// Oldest first. Usually one; two while one fades in over the other.
+    @State private var layers: [BackgroundLayer] = []
+    @State private var hasFailed = false
 
     private var playback: BackgroundPlayback {
         BackgroundPlayback(isActive: scenePhase == .active, reduceMotion: reduceMotion, isLowPower: isLowPower)
     }
 
+    private var showsScenery: Bool { layers.contains(where: \.isRevealed) }
+
     func body(content: Content) -> some View {
         content
-            .environment(\.isOverScenery, shown != nil)
-            .preference(key: ShowsSceneryKey.self, value: shown != nil)
+            .environment(\.isOverScenery, showsScenery)
+            .preference(key: ShowsSceneryKey.self, value: showsScenery)
             .background {
-                TimelineView(playback.sunSchedule) { timeline in
-                    scenery
-                        .task(id: wanted(at: timeline.date)) { await show(wanted(at: timeline.date)) }
+                ZStack {
+                    // Scenery turns the app dark for its text at once; without this it would fade in from black.
+                    Rectangle().fill(.background).environment(\.colorScheme, chosenColorScheme ?? colorScheme)
+                    TimelineView(playback.sunSchedule) { timeline in
+                        let request = Request(subject: subject, date: timeline.date)
+                        Color.clear.task(id: request) { await show(request) }
+                    }
+                    ForEach(layers) { layer in
+                        // A covered layer keeps its last frame, so a fade never costs twice the power.
+                        MetalBackgroundView(renderer: layer.renderer, values: layer.values, style: style,
+                                            playback: layer.id == layers.last?.id ? playback : .paused,
+                                            onFirstFrame: { reveal(layer.id) }, onFailure: fail)
+                            .opacity(layer.isRevealed ? 1 : 0)
+                            .transition(.opacity)
+                    }
                 }
                 .ignoresSafeArea()
                 .accessibilityHidden(true)
             }
-            .animation(.easeInOut(duration: 0.6), value: shown == nil)
-            .task { await prepare() }
             .task {
                 for await _ in NotificationCenter.default.notifications(named: .NSProcessInfoPowerStateDidChange).map({ _ in }) {
                     isLowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
@@ -110,52 +146,53 @@ private struct WeatherBackground: ViewModifier {
             }
     }
 
-    @ViewBuilder private var scenery: some View {
-        if let renderer, let shown {
-            MetalBackgroundView(renderer: renderer, values: shown, style: BackgroundStyle(isDark: (chosenColorScheme ?? colorScheme) == .dark), playback: playback) { error in
-                // White text on nothing would be unreadable, so go back to plain cards.
-                self.renderer = nil
-                self.shown = nil
-                log(error)
-            }
-                .transition(.opacity)
-        } else {
-            Color.clear
-        }
-    }
+    private var style: BackgroundStyle { BackgroundStyle(isDark: (chosenColorScheme ?? colorScheme) == .dark) }
 
-    /// What should be on screen, or nil if it can't be drawn.
-    private func wanted(at date: Date) -> SceneValues? {
-        guard let coordinate, let biomes, renderer != nil else { return nil }
-        return SceneValues(weather: weather, latitude: coordinate.latitude,
-                           time: SolarTime(date: date, longitude: coordinate.longitude), biome: biomes.biome(at: coordinate))
-    }
-
-    private func prepare() async {
-        guard renderer == nil else { return }
-        do {
-            biomes = try await BiomeGrid.load()
-            renderer = try BackgroundRenderer()
-        } catch { log(error) }
-    }
-
-    private func show(_ values: SceneValues?) async {
-        guard let values, let renderer else {
-            shown = nil
+    private func show(_ request: Request) async {
+        guard let library, let subject = request.subject, !hasFailed else {
+            withAnimation(Self.fade) { layers = [] }
             return
         }
         do {
-            if values.biome != loadedBiome {
-                let plate = try await SceneryPlate.load(values.biome)
-                guard !Task.isCancelled else { return }
-                try renderer.setPlate(plate)
-                loadedBiome = values.biome
+            let values = try await values(for: subject, at: request.date, library: library)
+            if let last = layers.indices.last, !values.needsNewPicture(after: layers[last].values) {
+                layers[last].values = values
+                return
             }
-            shown = values
+            let renderer = try await library.renderer(for: values.biome)
+            guard !Task.isCancelled else { return }
+            layers.removeAll { !$0.isRevealed }
+            layers.append(BackgroundLayer(renderer: renderer, values: values))
         } catch {
-            shown = nil
+            guard !Task.isCancelled else { return }
+            withAnimation(Self.fade) { layers = [] }
             log(error)
         }
+    }
+
+    private func values(for subject: BackgroundSubject, at date: Date, library: SceneryLibrary) async throws -> SceneValues {
+        switch subject {
+        case let .fixed(values): values
+        case let .live(weather, coordinate):
+            try await SceneValues(weather: weather, latitude: coordinate.latitude,
+                                  time: SolarTime(date: date, longitude: coordinate.longitude), biome: library.biome(at: coordinate))
+        }
+    }
+
+    private func reveal(_ id: BackgroundLayer.ID) {
+        guard let index = layers.firstIndex(where: { $0.id == id }) else { return }
+        withAnimation(Self.fade) { layers[index].isRevealed = true } completion: {
+            // Fully covered now.
+            guard let index = layers.firstIndex(where: { $0.id == id }) else { return }
+            layers.removeSubrange(..<index)
+        }
+    }
+
+    private func fail(_ error: any Error) {
+        // White text on nothing would be unreadable, so go back to plain cards.
+        hasFailed = true
+        withAnimation(Self.fade) { layers = [] }
+        log(error)
     }
 
     private func log(_ error: any Error) {
@@ -165,58 +202,26 @@ private struct WeatherBackground: ViewModifier {
 
 private struct WeatherCard: ViewModifier {
     @Environment(\.isOverScenery) private var isOverScenery
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.chosenColorScheme) private var chosenColorScheme
 
     func body(content: Content) -> some View {
         if isOverScenery {
-            // No tint and no blur: the text's own soft shadow is all that separates it.
+            // Barely tinted, so white text holds up over snow and bright cloud. No blur: it would hide the
+            // scenery, and cost power behind a moving picture.
             content
                 .foregroundStyle(.white)
                 .shadow(color: .black.opacity(0.55), radius: 1.5)
                 .shadow(color: .black.opacity(0.45), radius: 5, y: 1)
+                .background(.black.opacity(0.16), in: RoundedRectangle(cornerRadius: 15))
                 .overlay { RoundedRectangle(cornerRadius: 15).strokeBorder(.white.opacity(0.22), lineWidth: 0.5) }
                 .environment(\.colorScheme, .dark)
         } else {
             content
                 .background(.regularMaterial)
                 .cornerRadius(15)
+                // As it fades out for scenery, the app is already dark for the scenery's text.
+                .environment(\.colorScheme, chosenColorScheme ?? colorScheme)
         }
     }
 }
-
-// MARK: - Previews
-
-private struct SceneryPreview: View {
-    let weather: SceneWeather
-    let latitude: Double
-    let longitude: Double
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(spacing: 20) {
-                    CurrentWeatherView(currentWeather: CurrentWeather(
-                        date: .now, temperature: Measurement(value: 19, unit: .celsius), conditionDescription: "Partly Cloudy",
-                        conditionSymbolName: "cloud.sun.fill", feelsLikeTemperature: Measurement(value: 18, unit: .celsius),
-                        windSpeed: Measurement(value: 14, unit: .kilometersPerHour), windDirection: Measurement(value: 90, unit: .degrees),
-                        humidityFraction: 0.5, uvIndexValue: 5, uvIndexCategory: "Moderate", precipitationIntensity: nil,
-                        precipitationChance: 0.2, precipitationChanceToday: 0.2, pressure: Measurement(value: 1012, unit: .hectopascals)
-                    ), locationName: "Preview")
-                    HourlyWeatherView(hourlyForecasts: (0 ..< 8).map { hour in
-                        HourlyForecast(date: .now.addingTimeInterval(Double(hour) * 3600), temperature: Measurement(value: 19, unit: .celsius),
-                                       conditionSymbolName: "cloud.sun.fill", conditionDescription: "Partly Cloudy",
-                                       precipitationChance: Double(hour % 3) / 10)
-                    })
-                }
-            }
-            .weatherBackground(weather, at: Coordinate(latitude: latitude, longitude: longitude))
-            .navigationTitle("Preview")
-        }
-        .sceneryBars()
-    }
-}
-
-#Preview("Mountains") { SceneryPreview(weather: .partlyCloudy, latitude: 51.18, longitude: -115.57) }
-#Preview("Desert, dark") { SceneryPreview(weather: .partlyCloudy, latitude: 25.2, longitude: 55.27).preferredColorScheme(.dark) }
-#Preview("Coast") { SceneryPreview(weather: .partlyCloudy, latitude: 44.65, longitude: -63.57) }
-#Preview("City, heavy rain") { SceneryPreview(weather: .heavyRain, latitude: 43.65, longitude: -79.38) }
-#Preview("Mountains, snow") { SceneryPreview(weather: .snow, latitude: 51.18, longitude: -115.57) }

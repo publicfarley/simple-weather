@@ -79,6 +79,31 @@ struct AboutView: View {
                     .offset(y: animateContent ? 0 : 30)
                     .animation(.easeInOut(duration: 0.6).delay(0.5), value: animateContent)
             
+                    // Backgrounds Section
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Weather Backgrounds")
+                            .font(.subheadline)
+                            .foregroundColor(.white)
+                            .padding(.bottom, 5)
+
+                        NavigationLink {
+                            BackgroundGalleryView()
+                        } label: {
+                            HStack {
+                                Label("Preview Every Background", systemImage: "photo.on.rectangle.angled")
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.footnote)
+                                    .accessibilityHidden(true)
+                            }
+                            .foregroundColor(.cyan)
+                            .contentShape(.rect)
+                        }
+                    }
+                    .opacity(animateContent ? 1.0 : 0.0)
+                    .offset(y: animateContent ? 0 : 30)
+                    .animation(.easeInOut(duration: 0.6).delay(0.55), value: animateContent)
+
                     // Developer Section
                     VStack(alignment: .leading, spacing: 12) {
                         HStack {
@@ -137,5 +162,6 @@ struct AboutView: View {
 }
 
 #Preview {
-    AboutView(showingAbout: .constant(true))
+    NavigationStack { AboutView(showingAbout: .constant(true)) }
+        .environment(SceneryLibrary())
 }

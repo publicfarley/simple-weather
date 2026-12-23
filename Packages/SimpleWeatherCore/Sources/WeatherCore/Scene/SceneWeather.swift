@@ -55,7 +55,7 @@ extension SceneWeather {
         )
     }
 
-    private static func look(forConditionRaw raw: String) -> SceneWeather {
+    fileprivate static func look(forConditionRaw raw: String) -> SceneWeather {
         switch raw {
         case "clear", "mostlyClear", "hot", "frigid": .clear
         case "cloudy", "mostlyCloudy": .overcast
@@ -89,4 +89,14 @@ extension SceneWeather {
         SceneWeather(cloudCover: cloudCover, darkness: darkness, fog: fog ?? self.fog, rain: rain ?? self.rain,
                      snow: snow ?? self.snow, storm: storm, windSpeed: windSpeed)
     }
+}
+
+/// Every distinct look the background can have, for showing one on request. Raw values are WeatherKit's names.
+public enum WeatherLook: String, CaseIterable, Identifiable, Sendable {
+    case clear, partlyCloudy, cloudy, foggy, haze, drizzle, sunShowers, rain, heavyRain, thunderstorms
+    case sleet, sunFlurries, flurries, snow, heavySnow, blizzard
+
+    public var id: Self { self }
+
+    public var weather: SceneWeather { SceneWeather.look(forConditionRaw: rawValue) }
 }

@@ -154,26 +154,37 @@ struct CloudScheduleTests {
     }
 }
 
-@Suite("When clouds start again")
-struct NewCloudsTests {
+@Suite("When a scene needs a new picture")
+struct NewPictureTests {
     private func scene(_ weather: SceneWeather = .partlyCloudy, hour: Double = 15, biome: Biome = .mountains) -> SceneValues {
         SceneValues(weather: weather, latitude: 51, time: SolarTime(dayOfYear: 172, hour: hour), biome: biome)
     }
 
-    @Test("the sun's ordinary drift and a change of wind leave the clouds alone")
-    func small() {
-        let windier = SceneWeather(cloudCover: 0.46, darkness: 0.10, fog: 0.06, windSpeed: 9)
-        #expect(!scene().needsNewClouds(after: scene()))
-        #expect(!scene(hour: 15 + 1.0 / 60).needsNewClouds(after: scene()))
-        #expect(!scene(hour: 15 + 10.0 / 60).needsNewClouds(after: scene()))
-        #expect(!scene(windier).needsNewClouds(after: scene()))
+    private func wet(rain: Double = 0, snow: Double = 0, storm: Double = 0, windSpeed: Double = 4) -> SceneWeather {
+        SceneWeather(cloudCover: 0.46, darkness: 0.10, fog: 0.06, rain: rain, snow: snow, storm: storm, windSpeed: windSpeed)
     }
 
-    @Test("new weather, another kind of place or a jump in the light starts them again")
+    @Test("the sun's ordinary drift and a change of wind keep the picture")
+    func small() {
+        #expect(!scene().needsNewPicture(after: scene()))
+        #expect(!scene(hour: 15 + 1.0 / 60).needsNewPicture(after: scene()))
+        #expect(!scene(hour: 15 + 10.0 / 60).needsNewPicture(after: scene()))
+        #expect(!scene(wet(windSpeed: 9)).needsNewPicture(after: scene()))
+    }
+
+    @Test("new weather, another kind of place or a jump in the light replaces it")
     func large() {
-        #expect(scene(.overcast).needsNewClouds(after: scene()))
-        #expect(scene(biome: .desert).needsNewClouds(after: scene()))
-        #expect(scene(hour: 17).needsNewClouds(after: scene()))
-        #expect(scene(hour: 23).needsNewClouds(after: scene()))
+        #expect(scene(.overcast).needsNewPicture(after: scene()))
+        #expect(scene(biome: .desert).needsNewPicture(after: scene()))
+        #expect(scene(hour: 17).needsNewPicture(after: scene()))
+        #expect(scene(hour: 23).needsNewPicture(after: scene()))
+    }
+
+    @Test("rain, snow or lightning under the same clouds replaces it")
+    func falling() {
+        #expect(scene(wet(rain: 0.45)).needsNewPicture(after: scene()))
+        #expect(scene(wet(rain: 0.25)).needsNewPicture(after: scene(wet(rain: 0.45))))
+        #expect(scene(wet(snow: 0.25)).needsNewPicture(after: scene()))
+        #expect(scene(wet(storm: 1)).needsNewPicture(after: scene()))
     }
 }

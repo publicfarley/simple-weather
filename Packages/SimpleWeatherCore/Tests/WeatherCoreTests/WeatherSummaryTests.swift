@@ -234,6 +234,58 @@ struct AppFeatureSummaryTests {
     }
 }
 
+// MARK: - Live background
+
+@Suite("Background for the selected place")
+struct BackgroundWeatherTests {
+    private func state(selected: Place, saved: [Place]) -> AppFeature.State {
+        var s = AppFeature.State()
+        s.places = .init(saved: saved, selection: selected.id)
+        return s
+    }
+
+    @Test("a summary carries the background's weather")
+    func summaryScene() throws {
+        let expected = try forecast().current.scene
+        #expect(try summary().scene == expected)
+        #expect(try WeatherSummary(forecast: forecast(), now: t0).scene == expected)
+    }
+
+    @Test("the forecast decides, and the card's summary stands in while it loads")
+    func standIn() throws {
+        let lisbon = place(1, "Lisbon", try coord(38.72, -9.14))
+        var s = state(selected: lisbon, saved: [lisbon])
+        #expect(s.backgroundWeather == nil)
+
+        s.summaries.summaries[lisbon.coordinate] = .loaded(try summary())
+        s.weather.forecasts[lisbon.coordinate] = .loading(previous: nil)
+        #expect(s.backgroundWeather == (try summary().scene))
+
+        s.weather.forecasts[lisbon.coordinate] = .loaded(try forecast())
+        s.summaries.summaries = [:]
+        #expect(s.backgroundWeather == (try forecast().current.scene))
+    }
+
+    @Test("nothing is shown behind an error")
+    func failure() throws {
+        let lisbon = place(1, "Lisbon", try coord(38.72, -9.14))
+        var s = state(selected: lisbon, saved: [lisbon])
+        s.summaries.summaries[lisbon.coordinate] = .loaded(try summary())
+        s.weather.forecasts[lisbon.coordinate] = .failed(.malformed("test"), previous: nil)
+        #expect(s.backgroundWeather == nil)
+    }
+
+    @Test("scenery is prepared for every place, the selected one first")
+    func order() throws {
+        let toronto = place(9, "Toronto", try coord(43.65, -79.38), kind: .current)
+        let lisbon = place(1, "Lisbon", try coord(38.72, -9.14)), dubai = place(2, "Dubai", try coord(25.2, 55.27))
+        var s = state(selected: dubai, saved: [lisbon, dubai])
+        s.places.current = toronto
+        #expect(s.places.coordinates == [dubai, toronto, lisbon].map(\.coordinate))
+        #expect(AppFeature.State().places.coordinates.isEmpty)
+    }
+}
+
 // MARK: - Card name
 
 @Suite("PlaceName detail")
