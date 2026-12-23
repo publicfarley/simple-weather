@@ -213,7 +213,7 @@ private struct WeatherCard: ViewModifier {
                 .foregroundStyle(.white)
                 .shadow(color: .black.opacity(0.55), radius: 1.5)
                 .shadow(color: .black.opacity(0.45), radius: 5, y: 1)
-                .background(.black.opacity(0.16), in: RoundedRectangle(cornerRadius: 15))
+                .background(.black.opacity(0.10), in: RoundedRectangle(cornerRadius: 15))
                 .overlay { RoundedRectangle(cornerRadius: 15).strokeBorder(.white.opacity(0.22), lineWidth: 0.5) }
                 .environment(\.colorScheme, .dark)
         } else {
