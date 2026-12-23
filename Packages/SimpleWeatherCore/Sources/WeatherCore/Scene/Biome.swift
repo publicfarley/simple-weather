@@ -9,7 +9,7 @@ public struct BiomeGrid: Sendable {
     public static let columns = 3600
     public static let rows = 1800
 
-    /// What each cell code means, in code order. Matches `prototypes/weather-backgrounds/tools/build_biome_map.py`.
+    /// What each cell code means, in code order. Must match the codes in the app's biome map image.
     private static let codes: [Biome] = [.prairie, .coast, .mountains, .desert, .city]
 
     private let cells: [UInt8]

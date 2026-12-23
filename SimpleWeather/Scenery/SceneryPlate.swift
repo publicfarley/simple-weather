@@ -23,8 +23,8 @@ actor SceneryActor {
 }
 
 /// One kind of scenery as layers, not a finished picture: the land shader relights them for the
-/// current sun and weather. Each texture is RGBA, 8 bits a channel, top row first. The files come from
-/// `prototypes/weather-backgrounds/tools/export_app_images.mjs`.
+/// current sun and weather. Each texture is RGBA, 8 bits a channel, top row first. The files were
+/// built by the browser prototype's tools (see docs/decisions.md).
 struct SceneryPlate: Equatable, Sendable {
     static let width = 2400
     static let height = 896

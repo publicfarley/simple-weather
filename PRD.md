@@ -1,7 +1,7 @@
 ## Product Requirements Document: SimpleWeather
 
 **1. Introduction**
-This document outlines the product requirements for SimpleWeather, an iPhone and iPad weather application designed for general users. The app provides current weather conditions, an hourly forecast and a 7-day forecast for the user's current location and saved places, distinguished by its playful design and engaging animations.
+This document outlines the product requirements for SimpleWeather, an iPhone and iPad weather application designed for general users. The app provides current weather conditions, an hourly forecast and a 7-day forecast for the user's current location and saved places, distinguished by its playful design, engaging animations and live weather backgrounds.
 
 **2. Goals**
 *   To provide users with accurate and easy-to-understand weather information for their current location.
@@ -47,6 +47,13 @@ This document outlines the product requirements for SimpleWeather, an iPhone and
         *   **Engaging Animations:**
             *   Weather conditions (current and forecast) will be represented by smooth and delightful animations (e.g., animated raindrops for rain, a shining sun for clear skies, gentle cloud movements).
             *   Transitions between different views or data points should be animated smoothly.
+        *   **Live Weather Backgrounds:**
+            *   Show the place's current weather, time of day and kind of scenery (coast, mountains, desert, city or prairie) behind the forecast.
+            *   Cover clear, partly cloudy, cloudy, fog, haze, drizzle, rain, sun showers, thunderstorms, sleet, flurries, sun flurries, snow and blizzards.
+            *   Fade in, and cross-fade when the place or weather changes.
+            *   Prepare the scenery of every saved place in advance, so it appears quickly.
+            *   Keep the scenery subtle, behind slightly tinted cards with white text.
+            *   Provide a screen in About that previews any weather, scenery and hour.
         *   **Simplicity and Clarity:**
             *   The app interface will be intuitive and easy to navigate.
             *   Weather information will be presented clearly and concisely.
@@ -57,12 +64,14 @@ This document outlines the product requirements for SimpleWeather, an iPhone and
         *   **Weather Data Source:** Apple WeatherKit.
             *   Requires appropriate Apple Developer Program membership and configuration for WeatherKit access.
         *   **Location:** Utilize iOS Core Location services.
+        *   **Backgrounds:** Metal, with scenery images and the world map stored in the app, so they work offline.
 
 **5. Design and UX Considerations**
 *   **Animations:** The core differentiator. Animations should be:
     *   Performant and not drain battery excessively.
     *   Visually appealing and contextually relevant to the weather condition.
     *   Non-intrusive and enhance, not obstruct, information.
+    *   Still when Reduce Motion or Low Power Mode is on. Lightning must never strobe.
 *   **Accessibility:** Ensure the app is accessible, considering text size, contrast, and VoiceOver support.
 *   **Error Handling:**
     *   Clearly communicate when location services are unavailable or denied.

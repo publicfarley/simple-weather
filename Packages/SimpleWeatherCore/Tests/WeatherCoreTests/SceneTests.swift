@@ -2,8 +2,8 @@ import Foundation
 import Testing
 @testable import WeatherCore
 
-// Expected values marked "prototype" were captured by running the JavaScript in
-// prototypes/weather-backgrounds/index.html, not computed from the Swift code.
+// Expected values marked "prototype" were captured by running the original browser
+// prototype's JavaScript (see docs/decisions.md), not computed from the Swift code.
 
 private let tolerance = 1e-5
 private let torontoLatitude = 43.65

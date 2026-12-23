@@ -19,7 +19,8 @@ struct ColorGrid: Equatable {
     /// RGB, row by row.
     var values: [Double]
 
-    /// References are prototype stills shrunk to one pixel a cell. To capture one again, open
+    /// References are prototype stills shrunk to one pixel a cell. To capture one again, restore the
+    /// prototype (see docs/decisions.md), open
     /// `index.html#still=1&bare=1&cards=0&wide=1&place=banff&hour=15&condition=partly` at 402 x 874 points
     /// and 2x, save the canvas, and scale it to 8 x 16 by area averaging. Rain and snow
     /// need 67 x 92, or their drops and flakes average away.

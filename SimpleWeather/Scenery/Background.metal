@@ -1,4 +1,4 @@
-// The live weather background, ported from prototypes/weather-backgrounds/index.html.
+// The live weather background, ported from a browser prototype (see docs/decisions.md).
 //
 // `uv` runs from the bottom left, as in the prototype. Textures store the top row first, so read them
 // through `at(uv)`.

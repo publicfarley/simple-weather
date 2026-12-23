@@ -1,7 +1,8 @@
 # Simple Weather
 
-A small weather app for iPhone and iPad, built with SwiftUI, WeatherKit and MapKit. Saved places
-and the last location fix are kept in a JSON file.
+A small weather app for iPhone and iPad, built with SwiftUI, WeatherKit, MapKit and Metal. The
+forecast sits over a live background that shows the place's weather, time of day and kind of scenery.
+Saved places and the last location fix are kept in a JSON file.
 
 ## Requirements
 
@@ -25,15 +26,17 @@ State → View → Action → Reducer → State. Key decisions are recorded in `
 
 ```
 SimpleWeather/                      # iOS app target: views, App, and wiring only
-├── SimpleWeatherApp.swift          # App entry; owns the Store
+├── SimpleWeatherApp.swift          # App entry; owns the Store and the SceneryLibrary
 ├── Views/                          # SwiftUI views; render Store state, dispatch actions
+├── Scenery/                        # Metal background: shaders, renderer, scenery images, world map
 ├── Models/                         # Display-model mappings
 └── Services/                       # PlaceStore (actor, JSON file), LiveEnvironment
-SimpleWeatherTests/                 # App-target tests (display mapping, place store, layout)
+SimpleWeatherTests/                 # App-target tests (display mapping, place store, layout, background)
 Packages/SimpleWeatherCore/         # Local Swift package
 ├── Sources/WeatherCore/            # Pure core: no WeatherKit/CoreLocation/MapKit/SwiftUI
 │   ├── Domain/                     # Value types (Coordinate, Place, Forecast, ...)
 │   ├── Rules/                      # Pure functions (staleness, windows, formatting, ...)
+│   ├── Scene/                      # What the background shows: sun, weather look, scenery, motion
 │   ├── Features/                   # Reducers: Weather, Location, Places, Search, App, ScreenState
 │   └── Feature.swift, Reduced.swift, Store.swift
 ├── Sources/WeatherLive/            # Adapters: WeatherKit, CoreLocation, MapKit
@@ -55,6 +58,21 @@ Saved places and the cached location fix live in one JSON file behind the `Place
 File contents are parsed into domain values at the boundary; rows that fail validation are dropped,
 and an unreadable file counts as empty.
 
+### Weather background
+
+- `WeatherCore/Scene` turns the weather, place and time into one plain value, `SceneValues`. The
+  shaders read only that and the clock, so what to show is pure and tested.
+- `Biome` picks one of five kinds of scenery (coast, mountains, desert, city, prairie) by looking the
+  coordinate up in a world map in the app. It works offline. The scenery is generic, not the real place.
+- `SceneryLibrary` loads the scenery of every saved place ahead of time and shares it between places.
+  Each kind holds about 57 MB, and scenery not in use is released when memory runs low.
+- `BackgroundRenderer` draws the sky, clouds, land, rain, snow and lightning. `WeatherBackground`
+  cross-fades from one scene to the next.
+- It runs at 30 fps, shows a still for Reduce Motion and Low Power Mode, and stops when the app isn't
+  active. If it can't draw, the forecast keeps its plain look.
+
+To see any weather, scenery and hour, open About, then Preview Every Background.
+
 ### Layout
 
 Compact widths (iPhone, narrow iPad windows) show the weather in a stack with Locations as a sheet.
@@ -72,7 +90,8 @@ Swift Testing throughout.
 cd Packages/SimpleWeatherCore && swift test
 ```
 
-App-target tests run from Xcode (Cmd+U) on an iPhone or iPad simulator.
+App-target tests run from Xcode (Cmd+U) on an iPhone or iPad, or a simulator. The background tests draw
+stills and compare them with reference pictures.
 
 ## Code style
 
