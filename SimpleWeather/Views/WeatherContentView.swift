@@ -2,6 +2,7 @@ import SwiftUI
 import WeatherCore
 
 struct WeatherContentView: View {
+    let window: WindowID
     @Binding var showingAbout: Bool
 
     @Environment(Store<AppFeature>.self) private var store
@@ -12,7 +13,7 @@ struct WeatherContentView: View {
     @State private var dashboardColumns = DashboardColumns.one
 
     private var screen: ScreenState {
-        ScreenState.render(app: store.state, now: Date(), calendar: .current)
+        ScreenState.render(app: store.state, window: window, now: Date(), calendar: .current)
     }
 
     private var shownFetchDate: Date? {
@@ -42,7 +43,7 @@ struct WeatherContentView: View {
                 }
             }
         }
-        .weatherBackground(showingAbout ? nil : store.state.backgroundWeather, at: store.state.places.selected?.coordinate)
+        .weatherBackground(showingAbout ? nil : store.state.backgroundWeather(in: window), at: store.state.place(in: window)?.coordinate)
         .onChange(of: shownFetchDate, initial: true) { _, date in
             // Replay the entrance animation whenever new data arrives
             animateCurrentWeather = false
@@ -55,7 +56,7 @@ struct WeatherContentView: View {
         }
         .refreshable {
             // Waits for the forecast only, not the location request's timeout.
-            await store.dispatch(.refreshRequested(at: Date()), until: { !$0.isLoadingSelectedWeather })
+            await store.dispatch(.refreshRequested(in: window, at: Date()), until: { !$0.isLoadingWeather(in: window) })
         }
         .toolbar {
             if !showingAbout {
@@ -107,7 +108,7 @@ struct WeatherContentView: View {
                 .foregroundColor(.secondary)
             
             Button("Retry") {
-                store.dispatch(.refreshRequested(at: Date()))
+                store.dispatch(.refreshRequested(in: window, at: Date()))
             }
             .buttonStyle(.borderedProminent)
         }
@@ -149,8 +150,8 @@ struct WeatherContentView: View {
                     VStack(alignment: .leading, spacing: 20) {
                         CurrentWeatherView(
                             currentWeather: current,
-                            locationName: store.state.places.selected?.name ?? "",
-                            isCurrentLocation: store.state.places.selected?.kind == .current
+                            locationName: store.state.place(in: window)?.name ?? "",
+                            isCurrentLocation: store.state.place(in: window)?.kind == .current
                         )
                         .opacity(animateCurrentWeather ? 1.0 : 0.0)
                         .offset(y: animateCurrentWeather ? 0 : 30)
@@ -183,8 +184,7 @@ struct WeatherContentView: View {
                 // Refresh button
                 HStack {
                     Spacer()
-                    RefreshButton { store.dispatch(.refreshRequested(at: Date())) }
-                        .keyboardShortcut("r", modifiers: .command)
+                    RefreshButton { store.dispatch(.refreshRequested(in: window, at: Date())) }
                     Spacer()
                 }
                 .padding(.vertical, 10)
@@ -240,7 +240,7 @@ enum DashboardColumns: Equatable {
 #if DEBUG
 #Preview {
     @Previewable @State var showingAbout = false
-    WeatherContentView(showingAbout: $showingAbout)
+    WeatherContentView(window: WindowID(rawValue: UUID()), showingAbout: $showingAbout)
         .environment(Store<AppFeature>(initial: .init(), environment: .preview))
 }
 #endif

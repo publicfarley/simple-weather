@@ -126,12 +126,13 @@ public enum LocationFeature: Feature {
             s.isLocating = false
             s.pendingRequest = nil
             s.failure = nil
-            if s.fixSource == .cache, let old = s.fix, !Geo.isSignificantMove(from: old, to: coordinate) {
-                s.fixSource = .device
-                return Reduced(s)
+            s.fixSource = .device
+            // Two fixes are never quite equal. Keeping the old one keeps its forecast too, and measuring from
+            // it lets small moves add up to a real one.
+            if let old = s.fix, !Geo.isSignificantMove(from: old, to: coordinate) {
+                return Reduced(s, effects: [.persistFix(old, at: now)])
             }
             s.fix = coordinate
-            s.fixSource = .device
             return Reduced(s, effects: [.persistFix(coordinate, at: now)])
 
         case let .fixFailed(message):

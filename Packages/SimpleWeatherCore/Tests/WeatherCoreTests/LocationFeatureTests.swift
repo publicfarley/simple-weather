@@ -3,9 +3,6 @@ import Testing
 @testable import WeatherCore
 
 private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
-private let toronto = Coordinate(latitude: 43.65, longitude: -79.38)!
-private let nearToronto = Coordinate(latitude: 43.651, longitude: -79.381)!   // ~130 m
-private let ottawa = Coordinate(latitude: 45.42, longitude: -75.69)!
 
 private func authorized(_ s: LocationFeature.State = .init()) -> LocationFeature.State {
     LocationFeature.reduce(s, .authorizationChanged(.authorized)).state
@@ -13,6 +10,14 @@ private func authorized(_ s: LocationFeature.State = .init()) -> LocationFeature
 
 @Suite("LocationFeature")
 struct LocationFeatureTests {
+    private let toronto, nearToronto, ottawa: Coordinate
+
+    init() throws {
+        toronto = try #require(Coordinate(latitude: 43.65, longitude: -79.38))
+        nearToronto = try #require(Coordinate(latitude: 43.651, longitude: -79.381))   // ~130 m
+        ottawa = try #require(Coordinate(latitude: 45.42, longitude: -75.69))
+    }
+
     @Test("launch starts locating and asks for the cache and authorization")
     func launch() {
         let r = LocationFeature.reduce(.init(), .launched)
@@ -38,11 +43,10 @@ struct LocationFeatureTests {
     }
 
     @Test("becoming authorized requests a fix with a 5 second timeout")
-    func authorizedRequestsFix() {
+    func authorizedRequestsFix() throws {
         let r = LocationFeature.reduce(.init(isLocating: true), .authorizationChanged(.authorized))
-        let id = r.state.pendingRequest
-        #expect(id != nil)
-        #expect(r.effects == [.requestFix, .startTimeout(id!, seconds: 5)])
+        let id = try #require(r.state.pendingRequest)
+        #expect(r.effects == [.requestFix, .startTimeout(id, seconds: 5)])
     }
 
     @Test("a repeated authorized event does not request again")
@@ -75,7 +79,7 @@ struct LocationFeatureTests {
         let r = LocationFeature.reduce(s, .fixReceived(nearToronto, at: t0))
         #expect(r.state.fix == toronto)
         #expect(r.state.fixSource == .device)
-        #expect(r.effects.isEmpty)
+        #expect(r.effects == [.persistFix(toronto, at: t0)])
     }
 
     @Test("with a cached fix, a distant device fix replaces it")
@@ -86,11 +90,31 @@ struct LocationFeatureTests {
         #expect(r.effects == [.persistFix(ottawa, at: t0)])
     }
 
-    @Test("after a device fix, every fix updates")
-    func deviceFixesAlwaysUpdate() {
+    @Test("after a device fix, a nearby fix keeps the old one and renews its time")
+    func deviceThenNearby() {
         var s = authorized(); s.fix = toronto; s.fixSource = .device
-        let r = LocationFeature.reduce(s, .fixReceived(nearToronto, at: t0))
-        #expect(r.state.fix == nearToronto)
+        let r = LocationFeature.reduce(s, .fixReceived(nearToronto, at: t0 + 60))
+        #expect(r.state.fix == toronto)
+        #expect(r.effects == [.persistFix(toronto, at: t0 + 60)])
+    }
+
+    @Test("after a device fix, a distant fix replaces it")
+    func deviceThenFar() {
+        var s = authorized(); s.fix = toronto; s.fixSource = .device
+        let r = LocationFeature.reduce(s, .fixReceived(ottawa, at: t0))
+        #expect(r.state.fix == ottawa)
+        #expect(r.effects == [.persistFix(ottawa, at: t0)])
+    }
+
+    @Test("small moves add up to a real one")
+    func driftAddsUp() throws {
+        let first = try #require(Coordinate(latitude: 43.6554, longitude: -79.38))     // ~600 m north
+        let second = try #require(Coordinate(latitude: 43.6608, longitude: -79.38))    // ~1.2 km north
+        var s = authorized(); s.fix = toronto; s.fixSource = .device
+        let kept = LocationFeature.reduce(s, .fixReceived(first, at: t0))
+        #expect(kept.state.fix == toronto)
+        #expect(kept.effects == [.persistFix(toronto, at: t0)])
+        #expect(LocationFeature.reduce(kept.state, .fixReceived(second, at: t0)).state.fix == second)
     }
 
     @Test("failure without a fix is reported; with a fix it is not")
@@ -123,17 +147,17 @@ struct LocationFeatureTests {
     }
 
     @Test("timeout for the pending request ends locating and reports it")
-    func timeout() {
+    func timeout() throws {
         let s = authorized()
-        let r = LocationFeature.reduce(s, .requestTimedOut(s.pendingRequest!))
+        let r = try LocationFeature.reduce(s, .requestTimedOut(#require(s.pendingRequest)))
         #expect(!r.state.isLocating)
         #expect(r.state.failure == .timedOut)
     }
 
     @Test("timeout for an old request is ignored")
-    func staleTimeout() {
+    func staleTimeout() throws {
         let first = authorized()
-        let oldID = first.pendingRequest!
+        let oldID = try #require(first.pendingRequest)
         let done = LocationFeature.reduce(first, .fixReceived(toronto, at: t0)).state
         let second = LocationFeature.reduce(done, .refreshRequested).state
         let r = LocationFeature.reduce(second, .requestTimedOut(oldID))
@@ -141,9 +165,9 @@ struct LocationFeatureTests {
     }
 
     @Test("a timeout does not discard an existing fix")
-    func timeoutKeepsFix() {
+    func timeoutKeepsFix() throws {
         var s = authorized(); s.fix = toronto
-        let r = LocationFeature.reduce(s, .requestTimedOut(s.pendingRequest!))
+        let r = try LocationFeature.reduce(s, .requestTimedOut(#require(s.pendingRequest)))
         #expect(r.state.fix == toronto)
         #expect(r.state.failure == nil)
     }
@@ -151,6 +175,12 @@ struct LocationFeatureTests {
 
 @Suite("LocationFeature effects")
 struct LocationFeatureEffectTests {
+    private let toronto: Coordinate
+
+    init() throws {
+        toronto = try #require(Coordinate(latitude: 43.65, longitude: -79.38))
+    }
+
     @Test("timeout effect returns the timed-out action after sleeping")
     func timeoutEffect() async {
         let env = LocationEnvironment(now: { t0 }, requestAuthorization: {}, requestFix: {},

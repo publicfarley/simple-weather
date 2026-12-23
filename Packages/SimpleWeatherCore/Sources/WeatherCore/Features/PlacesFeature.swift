@@ -21,44 +21,38 @@ public struct PlacesEnvironment: Sendable {
     }
 }
 
-/// Saved places, the detected current place, and which one is selected.
+/// Saved places and the detected current place. Which one is shown belongs to each window.
 public enum PlacesFeature: Feature {
     public static let unnamedCurrent = "Current Location"
 
     public struct State: Equatable, Sendable {
         public var saved: [Place]
         public var current: Place?
-        public var selection: PlaceID?
 
-        public init(saved: [Place] = [], current: Place? = nil, selection: PlaceID? = nil) {
+        public init(saved: [Place] = [], current: Place? = nil) {
             self.saved = saved
             self.current = current
-            self.selection = selection
         }
 
-        /// The chosen place; with no choice, the current place wins, then the first saved one.
-        public var selected: Place? {
-            if let id = selection, let place = ([current].compactMap { $0 } + saved).first(where: { $0.id == id }) {
-                return place
-            }
-            return current ?? saved.first
+        /// Every place, the current one first.
+        public var all: [Place] { [current].compactMap { $0 } + saved }
+
+        /// The chosen place; with no choice, or one that is gone, the current place wins, then the first saved one.
+        public func place(for selection: PlaceID?) -> Place? {
+            all.first { $0.id == selection } ?? all.first
         }
 
-        /// Every place's coordinate, the selected one first.
-        public var coordinates: [Coordinate] {
-            var seen = Set<Coordinate>()
-            return ([selected, current].compactMap { $0 } + saved).map(\.coordinate).filter { seen.insert($0).inserted }
-        }
+        func contains(_ id: PlaceID) -> Bool { all.contains { $0.id == id } }
     }
 
     public enum Action: Sendable {
         case launched
         case savedLoaded([Place])
-        case select(PlaceID)
-        case selectCurrent
         case add(PlaceCandidate, id: PlaceID)
         case remove(at: IndexSet)
         case currentCoordinateChanged(Coordinate)
+        /// A fix arrived that didn't move the current place.
+        case currentCoordinateConfirmed
         case currentResolved(GeocodedPlace?, Coordinate)
         case timeZoneResolved(PlaceID, TimeZone?)
     }
@@ -85,15 +79,6 @@ public enum PlacesFeature: Feature {
             s.saved = places
             return Reduced(s, effects: places.filter { $0.timeZone == nil }.map { .lookUpTimeZone($0.id, $0.coordinate) })
 
-        case let .select(id):
-            guard id == s.current?.id || s.saved.contains(where: { $0.id == id }) else { return Reduced(s) }
-            s.selection = id
-            return Reduced(s)
-
-        case .selectCurrent:
-            if let current = s.current { s.selection = current.id }
-            return Reduced(s)
-
         case let .add(candidate, id):
             guard !Geo.isDuplicate(candidate.coordinate, in: s.saved.map(\.coordinate)) else { return Reduced(s) }
             let place = Place(id: id, name: candidate.name, coordinate: candidate.coordinate, kind: .saved,
@@ -105,7 +90,6 @@ public enum PlacesFeature: Feature {
             let removed = s.saved.enumerated().filter { offsets.contains($0.offset) }.map(\.element)
             guard !removed.isEmpty else { return Reduced(s) }
             s.saved = s.saved.enumerated().filter { !offsets.contains($0.offset) }.map(\.element)
-            if let selection = s.selection, removed.contains(where: { $0.id == selection }) { s.selection = nil }
             return Reduced(s, effects: [.persistRemove(removed.map(\.id))])
 
         case let .currentCoordinateChanged(coordinate):
@@ -113,6 +97,12 @@ public enum PlacesFeature: Feature {
             s.current = Place(id: .current, name: name, coordinate: coordinate, kind: .current,
                               timeZone: s.current?.timeZone)
             return Reduced(s, effects: [.reverseGeocode(coordinate)])
+
+        case .currentCoordinateConfirmed:
+            // The lookup may have failed, so try again until it has found everything.
+            guard let current = s.current, current.name == unnamedCurrent || current.timeZone == nil
+            else { return Reduced(s) }
+            return Reduced(s, effects: [.reverseGeocode(current.coordinate)])
 
         case let .currentResolved(geocoded, coordinate):
             guard let current = s.current, current.coordinate == coordinate, let geocoded,

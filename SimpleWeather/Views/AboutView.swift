@@ -152,7 +152,9 @@ struct AboutView: View {
                 .animation(.easeInOut(duration: 0.5), value: animateContent)
             }
         }
-        .preferredColorScheme(.dark)
+        // Not preferredColorScheme: that turns the whole window dark, and a sheet opened from here would stay dark.
+        .environment(\.colorScheme, .dark)
+        .toolbarColorScheme(.dark, for: .navigationBar)
         .onAppear {
             withAnimation {
                 animateContent = true

@@ -3,11 +3,14 @@ import WeatherCore
 
 /// The Locations sheet used in compact widths: the card list plus a Done button.
 struct LocationListView: View {
+    let window: WindowID
+    let onAdd: () -> Void
+
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            LocationCardsList(onChoose: { dismiss() })
+            LocationCardsList(window: window, onChoose: { dismiss() }, onAdd: onAdd)
                 .navigationTitle("Locations")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -21,14 +24,17 @@ struct LocationListView: View {
 
 /// One card per place, "My Location" first, then saved places. Every card is tappable;
 /// the selected one carries a checkmark. Shown in the compact Locations sheet and as the
-/// sidebar of the regular-width split view, so it only reports a choice through `onChoose`
-/// rather than dismissing anything itself.
+/// sidebar of the regular-width split view, so it only reports what the person wants through
+/// `onChoose` and `onAdd` rather than presenting or dismissing anything itself.
 struct LocationCardsList: View {
+    let window: WindowID
     let onChoose: () -> Void
+    let onAdd: () -> Void
 
     @Environment(Store<AppFeature>.self) private var store
     @Environment(\.openURL) private var openURL
-    @State private var showingAddLocation = false
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
 
     private var places: PlacesFeature.State { store.state.places }
     private var location: LocationFeature.State { store.state.location }
@@ -40,7 +46,7 @@ struct LocationCardsList: View {
                     currentCard(now: context.date)
                     ForEach(places.saved) { place in
                         Button {
-                            store.dispatch(.selected(place.id, at: Date()))
+                            store.dispatch(.selected(place.id, in: window, at: Date()))
                             onChoose()
                         } label: {
                             LocationCard(model: model(for: place, now: context.date), now: context.date)
@@ -48,6 +54,7 @@ struct LocationCardsList: View {
                         .cardRow()
                         // Pointer and keyboard users have no swipe; offer removal here too.
                         .contextMenu {
+                            openInNewWindowButton(for: place)
                             Button("Remove", systemImage: "trash", role: .destructive) {
                                 remove(place)
                             }
@@ -70,24 +77,24 @@ struct LocationCardsList: View {
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    showingAddLocation = true
-                } label: {
+                Button(action: onAdd) {
                     Image(systemName: "plus")
                         .accessibilityLabel("Add a Place")
                 }
-                .keyboardShortcut("n", modifiers: .command)
             }
-        }
-        .sheet(isPresented: $showingAddLocation) {
-            // Passed explicitly: on Mac, a sheet from the split view sidebar doesn't
-            // inherit it, and reading the missing store traps.
-            LocationSearchView()
-                .environment(store)
         }
         .onAppear { store.dispatch(.locationsOpened(at: Date())) }
         // A place added from search gets its card summary straight away.
         .onChange(of: places.saved) { store.dispatch(.locationsOpened(at: Date())) }
+    }
+
+    @ViewBuilder
+    private func openInNewWindowButton(for place: Place) -> some View {
+        if supportsMultipleWindows {
+            Button("Open in New Window", systemImage: "macwindow.badge.plus") {
+                openWindow(value: WindowRequest(place: place.id))
+            }
+        }
     }
 
     private func remove(_ place: Place) {
@@ -97,19 +104,20 @@ struct LocationCardsList: View {
 
     private func model(for place: Place, now: Date) -> LocationCardModel {
         LocationCardModel(place: place, summary: store.state.cardSummary(for: place.coordinate, now: now),
-                          isSelected: places.selected?.id == place.id)
+                          isSelected: store.state.place(in: window)?.id == place.id)
     }
 
     @ViewBuilder
     private func currentCard(now: Date) -> some View {
         if let current = places.current {
             Button {
-                store.dispatch(.useCurrentLocationTapped(at: Date()))
+                store.dispatch(.useCurrentLocationTapped(in: window, at: Date()))
                 onChoose()
             } label: {
                 LocationCard(model: model(for: current, now: now), now: now)
             }
             .cardRow()
+            .contextMenu { openInNewWindowButton(for: current) }
         } else if location.failure == .denied {
             Button {
                 if let url = URL(string: "app-settings:") { openURL(url) }
@@ -119,7 +127,7 @@ struct LocationCardsList: View {
             .cardRow()
         } else if location.failure != nil {
             Button {
-                store.dispatch(.useCurrentLocationTapped(at: Date()))
+                store.dispatch(.useCurrentLocationTapped(in: window, at: Date()))
             } label: {
                 LocationStatusCard(message: "Couldn't find you. Tap to retry.", isError: false, trailing: .none)
             }

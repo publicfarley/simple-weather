@@ -1,15 +1,19 @@
 import SwiftUI
 import WeatherCore
 
-/// Thin view over `SearchFeature`: it renders `store.state.search` and dispatches actions.
+/// Thin view over `SearchFeature`: it renders its window's search and dispatches actions.
 struct LocationSearchView: View {
+    let window: WindowID
+
     @Environment(\.dismiss) private var dismiss
     @Environment(Store<AppFeature>.self) private var store
 
-    private var search: SearchFeature.State { store.state.search }
+    @FocusState private var isSearchFocused: Bool
+
+    private var search: SearchFeature.State { store.state.windows[window]?.search ?? .init() }
 
     private var query: Binding<String> {
-        Binding(get: { search.query }, set: { store.dispatch(.search(.queryChanged($0))) })
+        Binding(get: { search.query }, set: { store.dispatch(.search(.queryChanged($0), in: window)) })
     }
 
     private var canSearch: Bool {
@@ -17,14 +21,15 @@ struct LocationSearchView: View {
     }
 
     var body: some View {
-        NavigationView {
+        NavigationStack {
             VStack {
                 HStack {
                     TextField("Search for a city", text: query)
                         .textFieldStyle(RoundedBorderTextFieldStyle())
                         .submitLabel(.search)
-                        .onSubmit { store.dispatch(.search(.submitted)) }
-                    Button("Search") { store.dispatch(.search(.submitted)) }
+                        .focused($isSearchFocused)
+                        .onSubmit { store.dispatch(.search(.submitted, in: window)) }
+                    Button("Search") { store.dispatch(.search(.submitted, in: window)) }
                         .disabled(!canSearch)
                 }
                 .padding()
@@ -39,7 +44,8 @@ struct LocationSearchView: View {
                 }
             }
         }
-        .onDisappear { store.dispatch(.search(.reset)) }
+        .onAppear { isSearchFocused = true }
+        .onDisappear { store.dispatch(.search(.reset, in: window)) }
     }
 
     @ViewBuilder
@@ -64,7 +70,7 @@ struct LocationSearchView: View {
     }
 
     private func add(_ candidate: PlaceCandidate) {
-        store.dispatch(.places(.add(candidate, id: PlaceID(rawValue: UUID()))))
+        store.dispatch(.addPlace(candidate, id: PlaceID(rawValue: UUID()), in: window))
         dismiss()
     }
 }

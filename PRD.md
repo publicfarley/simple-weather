@@ -39,6 +39,11 @@ This document outlines the product requirements for SimpleWeather, an iPhone and
             *   Provide individual weather screens for each saved location with the same weather information as the current location screen.
             *   Display the current location weather screen as the default upon app startup.
             *   Enable users to navigate between different location weather screens.
+            *   Keep the place on screen when the user returns to the app, and refresh its weather only if it is out of date.
+        *   **Multiple Windows (iPad):**
+            *   Allow several windows, each showing its own place, with saved places and forecasts shared.
+            *   Open a place in a new window from its menu.
+            *   Provide menu bar commands and keyboard shortcuts that act on the window in use.
 
     **4.2. User Interface & User Experience (UI/UX)**
         *   **Playful Design:**
