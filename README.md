@@ -77,7 +77,8 @@ To see any weather, scenery and hour, open About, then Preview Every Background.
 
 Compact widths (iPhone, narrow iPad windows) show the weather in a stack with Locations as a sheet.
 Regular widths show Locations as a sidebar beside the weather; the forecast switches to two columns
-when the pane is at least 700 pt wide. About always takes the full window.
+when the pane is at least 640 pt wide, and stays in one column at accessibility text sizes. About
+always takes the full window.
 
 There is no watchOS target yet; the core package already builds for watchOS.
 

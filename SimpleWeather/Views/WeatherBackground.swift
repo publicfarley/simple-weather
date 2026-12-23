@@ -119,6 +119,8 @@ private struct WeatherBackground: ViewModifier {
         content
             .environment(\.isOverScenery, showsScenery)
             .preference(key: ShowsSceneryKey.self, value: showsScenery)
+            // A title already on screen when scenery arrives keeps its dark text without this.
+            .toolbarColorScheme(showsScenery ? .dark : nil, for: .navigationBar)
             .background {
                 ZStack {
                     // Scenery turns the app dark for its text at once; without this it would fade in from black.

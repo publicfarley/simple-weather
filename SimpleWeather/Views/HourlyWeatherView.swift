@@ -53,7 +53,7 @@ struct HourlyForecastItemView: View {
                 .symbolRenderingMode(.monochrome)
                 .foregroundStyle(.cardSecondary)
                 .font(.title2)
-                .frame(height: 30)
+                .frame(minHeight: 30)
                 .accessibilityLabel(Text(forecast.conditionDescription))
             
             // Precipitation chance
@@ -82,7 +82,8 @@ struct HourlyForecastItemView: View {
                 .font(.caption2)
                 .foregroundStyle(.cardSecondary)
         }
-        .frame(width: 60)
+        .fixedSize(horizontal: true, vertical: false)
+        .frame(minWidth: 60)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text("""
             \(isCurrentHour ? "Now" : timeFormatter.string(from: forecast.date)), 

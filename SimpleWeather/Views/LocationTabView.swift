@@ -18,14 +18,15 @@ struct LocationTabView: View {
 
     var body: some View {
         Group {
-            if horizontalSizeClass == .regular {
+            switch RootLayout(horizontalSizeClass) {
+            case .sidebar:
                 // About takes the whole window rather than the detail column.
                 if showingAbout {
                     aboutScreen
                 } else {
                     splitLayout
                 }
-            } else {
+            case .stack:
                 stackLayout
             }
         }

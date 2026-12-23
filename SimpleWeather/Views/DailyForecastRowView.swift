@@ -3,74 +3,90 @@ import SwiftUI
 struct DailyForecastRowView: View {
     let forecast: DailyForecast
 
+    /// Two lines, for text too large to fit on one.
+    var isStacked = false
+
+    private var isToday: Bool { Calendar.current.isDateInToday(forecast.date) }
+    private var precipitationChance: Double { forecast.precipitationChanceToday ?? forecast.precipitationChance }
+
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            // Day of the week
-            Text(Calendar.current.isDateInToday(forecast.date) ? "Today" : forecast.date.formatted(.dateTime.weekday(.abbreviated)))
-                .font(.subheadline)
-                .frame(width: 65, alignment: .leading)
-                .accessibilityLabel(Text(Calendar.current.isDateInToday(forecast.date) ? "Today" : forecast.date.formatted(.dateTime.weekday(.wide))))
-            
-            // Weather icon
-            Image(systemName: forecast.conditionSymbolName)
-                .symbolRenderingMode(.monochrome)
-                .foregroundStyle(.cardSecondary)
-                .font(.title3)
-                .frame(width: 30, alignment: .center)
-                .accessibilityLabel(Text(forecast.conditionDescription))
-                .accessibilityHidden(true) // Already read by the row's accessibility element
-            
-            // Temperature range as text
-            HStack(spacing: 2) {
-                Text("\(Int(forecast.highTemperature.value.rounded()))")
-                    .font(.subheadline)
-                    .fontWeight(.medium)
-                    .lineLimit(1)
-                
-                Text("•")
-                    .foregroundStyle(.cardSecondary)
-                
-                Text("\(Int(forecast.lowTemperature.value.rounded()))")
-                    .font(.subheadline)
-                    .foregroundStyle(.cardSecondary)
-                    .lineLimit(1)
-                
-                Text(forecast.highTemperature.unit.symbol)
-                    .font(.caption2)
-                    .foregroundStyle(.cardSecondary)
+        Group {
+            if isStacked {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 12) { day; icon }
+                    HStack(spacing: 12) { temperatures; Spacer(minLength: 0); precipitation }
+                }
+            } else {
+                HStack(spacing: 12) {
+                    day.frame(minWidth: 65, alignment: .leading)
+                    icon.frame(minWidth: 30)
+                    temperatures
+                    Spacer(minLength: 0)
+                    precipitation
+                }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .minimumScaleFactor(0.7)
-            
-            // Always show precipitation chance
-            HStack(spacing: 2) {
-                let precipChance = forecast.precipitationChanceToday ?? forecast.precipitationChance
-                Image(systemName: "drop.fill")
-                    .accessibilityHidden(true)
-                    .foregroundStyle(precipChance > 0 ? .rainChance : .cardSecondary)
-                    .imageScale(.small)
-                    .frame(width: 15, alignment: .center)
-                Text("\(Int(precipChance * 100))%")
-                    .font(.caption2)
-                    .foregroundStyle(precipChance > 0 ? .rainChance : .cardSecondary)
-                    .lineLimit(1)
-                    .frame(width: 38, alignment: .trailing)
-            }
-            .frame(width: 55, alignment: .trailing)
-            .padding(.trailing, 8)
         }
+        .padding(.trailing, 8)
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text("""
-            \(Calendar.current.isDateInToday(forecast.date) ? "Today" : forecast.date.formatted(.dateTime.weekday(.wide))),
+            \(isToday ? "Today" : forecast.date.formatted(.dateTime.weekday(.wide))),
             \(forecast.conditionDescription), 
             high of \(Int(forecast.highTemperature.value.rounded())) degrees, 
-            low of \(Int(forecast.lowTemperature.value.rounded())) degrees\({
-                let precipChance = forecast.precipitationChanceToday ?? forecast.precipitationChance
-                return precipChance > 0 ? ", \(Int(precipChance * 100))% chance of precipitation" : ""
-            }())
+            low of \(Int(forecast.lowTemperature.value.rounded())) degrees\(spokenPrecipitation)
         """.replacingOccurrences(of: "  ", with: " ")))
+    }
+
+    private var spokenPrecipitation: String {
+        precipitationChance > 0 ? ", \(Int(precipitationChance * 100))% chance of precipitation" : ""
+    }
+
+    private var day: some View {
+        Text(isToday ? "Today" : forecast.date.formatted(.dateTime.weekday(.abbreviated)))
+            .font(.subheadline)
+            .lineLimit(1)
+            .fixedSize()
+    }
+
+    private var icon: some View {
+        Image(systemName: forecast.conditionSymbolName)
+            .symbolRenderingMode(.monochrome)
+            .foregroundStyle(.cardSecondary)
+            .font(.title3)
+    }
+
+    /// Never shrunk to fit, so every row uses the same text size.
+    private var temperatures: some View {
+        HStack(spacing: 2) {
+            Text("\(Int(forecast.highTemperature.value.rounded()))")
+                .font(.subheadline)
+                .fontWeight(.medium)
+            Text("•")
+                .foregroundStyle(.cardSecondary)
+            Text("\(Int(forecast.lowTemperature.value.rounded()))")
+                .font(.subheadline)
+                .foregroundStyle(.cardSecondary)
+            Text(forecast.highTemperature.unit.symbol)
+                .font(.caption2)
+                .foregroundStyle(.cardSecondary)
+        }
+        .lineLimit(1)
+        .fixedSize()
+    }
+
+    private var precipitation: some View {
+        HStack(spacing: 2) {
+            Image(systemName: "drop.fill")
+                .imageScale(.small)
+                .frame(minWidth: 15)
+            Text("\(Int(precipitationChance * 100))%")
+                .font(.caption2)
+                .lineLimit(1)
+                .fixedSize()
+                .frame(minWidth: 38, alignment: .trailing)
+        }
+        .foregroundStyle(precipitationChance > 0 ? .rainChance : .cardSecondary)
     }
 }
 

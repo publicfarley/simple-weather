@@ -64,7 +64,7 @@ struct LocationCardsList: View {
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 12)
-                        .background(Color(.systemGroupedBackground))
+                        .background(.ultraThinMaterial)
                 }
             }
         }
@@ -163,60 +163,46 @@ struct LocationCard: View {
     let model: LocationCardModel
     let now: Date
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(model.title)
-                        .font(.headline)
-                    if model.isCurrent {
-                        Image(systemName: "location.fill")
-                            .font(.caption)
-                            .foregroundStyle(.tint)
-                            .accessibilityHidden(true)
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                // One item per line: side by side, large text breaks inside words.
+                VStack(alignment: .leading, spacing: 4) {
+                    title
+                    detail
+                    // Beside the short temperature, so the name gets the full width.
+                    HStack {
+                        temperatureText
+                        Spacer(minLength: 8)
+                        if model.isSelected { checkmark }
                     }
+                    conditionLine
+                    highLowText
                 }
-                // One line: a long region truncates, the local time never does.
-                HStack(spacing: 0) {
-                    if !model.detail.isEmpty {
-                        Text(model.detail)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
+            } else {
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        title
+                        detail
+                        conditionLine
+                            .padding(.top, 8)
                     }
-                    if let time = model.localTime(at: now) {
-                        Text(model.detail.isEmpty ? time : " · \(time)")
-                            .lineLimit(1)
-                            .fixedSize()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    VStack(alignment: .trailing, spacing: 4) {
+                        temperatureText
+                        Spacer(minLength: 0)
+                        highLowText
                     }
-                }
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                conditionLine
-                    .padding(.top, 8)
-            }
+                    .fixedSize(horizontal: true, vertical: false)
 
-            Spacer(minLength: 8)
-
-            VStack(alignment: .trailing, spacing: 4) {
-                Text(temperature)
-                    .font(.largeTitle)
-                    .fontWeight(.light)
-                    .foregroundStyle(isPending ? .tertiary : .primary)
-                Spacer(minLength: 0)
-                if case let .shown(_, highLow?, _, _) = model.weather {
-                    Text(highLow)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                    // Always laid out, so temperatures line up whether or not a card is selected.
+                    checkmark
+                        .opacity(model.isSelected ? 1 : 0)
                 }
             }
-
-            // Always laid out, so temperatures line up whether or not a card is selected.
-            Image(systemName: "checkmark")
-                .font(.headline)
-                .foregroundStyle(.tint)
-                .padding(.top, 2)
-                .opacity(model.isSelected ? 1 : 0)
-                .accessibilityHidden(true)
         }
         // Equal-height columns: the high/low sits level with the condition line on every card.
         .fixedSize(horizontal: false, vertical: true)
@@ -225,6 +211,58 @@ struct LocationCard: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(model.accessibilityLabel(at: now))
         .accessibilityAddTraits(model.isSelected ? [.isButton, .isSelected] : .isButton)
+    }
+
+    private var title: some View {
+        HStack(spacing: 6) {
+            Text(model.title)
+                .font(.headline)
+            if model.isCurrent {
+                Image(systemName: "location.fill")
+                    .font(.caption)
+                    .foregroundStyle(.tint)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
+    /// Region and local time on one line if they fit, otherwise on lines of their own.
+    private var detail: some View {
+        let time = model.localTime(at: now)
+        return ViewThatFits(in: .horizontal) {
+            Text([model.detail.isEmpty ? nil : model.detail, time].compactMap { $0 }.joined(separator: " · "))
+                .lineLimit(1)
+            VStack(alignment: .leading, spacing: 2) {
+                if !model.detail.isEmpty { Text(model.detail) }
+                if let time { Text(time) }
+            }
+        }
+        .font(.subheadline)
+        .foregroundStyle(.secondary)
+    }
+
+    private var temperatureText: some View {
+        Text(temperature)
+            .font(.largeTitle)
+            .fontWeight(.light)
+            .foregroundStyle(isPending ? .tertiary : .primary)
+    }
+
+    @ViewBuilder
+    private var highLowText: some View {
+        if case let .shown(_, highLow?, _, _) = model.weather {
+            Text(highLow)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var checkmark: some View {
+        Image(systemName: "checkmark")
+            .font(.headline)
+            .foregroundStyle(.tint)
+            .padding(.top, 2)
+            .accessibilityHidden(true)
     }
 
     @ViewBuilder
@@ -236,7 +274,7 @@ struct LocationCard: View {
                 Image(systemName: symbolName)
                     .symbolRenderingMode(.hierarchical)
                     .foregroundStyle(.secondary)
-                    .frame(width: 20, height: 18)
+                    .frame(minWidth: 20, minHeight: 18)
                 Text(condition)
             }
             .font(.subheadline)
