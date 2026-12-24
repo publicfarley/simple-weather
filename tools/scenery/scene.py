@@ -219,11 +219,12 @@ def prepare(eye, width):
     world.use_nodes = True
     world.mist_settings.start, world.mist_settings.depth, world.mist_settings.falloff = 0, FAR_KM * 1000, "LINEAR"
     layer = bpy.context.view_layer
-    layer.use_pass_diffuse_color = layer.use_pass_normal = layer.use_pass_mist = True
+    layer.use_pass_diffuse_color = layer.use_pass_glossy_color = layer.use_pass_normal = layer.use_pass_mist = True
 
 
-def light_with(which):
-    """Lights the scene with one sun, or with "sky". A level, open, white surface gets exactly 1 from the sky or an overhead sun."""
+def light_with(which, reflected=False):
+    """Lights the scene with one sun, or with "sky". A level, open, white surface gets exactly 1 from the sky or an overhead sun.
+    Glass reflects the sky only if `reflected`: the app adds the live sky itself."""
     scene = bpy.context.scene
     for old in [o for o in scene.objects if o.type == "LIGHT"]:
         bpy.data.objects.remove(old)
@@ -238,7 +239,15 @@ def light_with(which):
         above.inputs[1].default_value = 0
         tree.links.new(place.outputs["Generated"], split.inputs[0])
         tree.links.new(split.outputs["Z"], above.inputs[0])
-        tree.links.new(above.outputs[0], background.inputs[1])
+        if reflected:
+            tree.links.new(above.outputs[0], background.inputs[1])
+        else:
+            path, hidden = tree.nodes.new("ShaderNodeLightPath"), tree.nodes.new("ShaderNodeMath")
+            hidden.operation = "SUBTRACT"
+            hidden.use_clamp = True
+            tree.links.new(above.outputs[0], hidden.inputs[0])
+            tree.links.new(path.outputs["Is Glossy Ray"], hidden.inputs[1])
+            tree.links.new(hidden.outputs[0], background.inputs[1])
         return
     from mathutils import Vector
     up, around = map(math.radians, SUNS[which])
@@ -247,19 +256,23 @@ def light_with(which):
     data.energy, data.angle = math.pi, math.radians(1.1)
     sun = bpy.data.objects.new("sun", data)
     sun.rotation_euler = toward.to_track_quat("Z", "Y").to_euler()
+    sun.visible_glossy = False
     scene.collection.objects.link(sun)
 
 
-def render(folder, samples, sky_samples):
-    """Renders one file per light. Finished files are kept, so a stopped run carries on: empty the folder after changing a scene."""
+def render(folder, samples, sky_samples, mirrors=()):
+    """Renders one file per light. `mirrors` are material switches that turn windows into mirrors: with any, one more
+    file shows how much open sky each window reflects. Finished files are kept, so a stopped run carries on: empty the folder after changing a scene."""
     scene = bpy.context.scene
     folder.mkdir(parents=True, exist_ok=True)
-    for which in ["sky", *range(len(SUNS))]:
+    for which in ["sky", *(["mirror"] if mirrors else []), *range(len(SUNS))]:
         done, part = folder / f"{which}.exr", folder / f"{which}-part.exr"
         if done.exists():
             continue
-        light_with(which)
-        scene.cycles.samples = sky_samples if which == "sky" else samples
+        for switch in mirrors:
+            switch.default_value = which == "mirror"
+        light_with("sky" if which == "mirror" else which, reflected=which == "mirror")
+        scene.cycles.samples = samples if isinstance(which, int) else sky_samples
         scene.render.filepath = str(part)
         bpy.ops.render.render(write_still=True)
         part.rename(done)
@@ -305,6 +318,10 @@ def pack(name, renders, target):
     sky = passes(renders / "sky.exr")
     cover = np.clip(sky["Combined"]["A"], 0, 1)
     albedo = np.stack([sky["Diffuse Color"][c] for c in "RGB"], -1)
+    # Reflected buildings count as part of a window's own color, so that light divided by color stays in range.
+    shine = np.stack([sky["Glossy Color"][c] for c in "RGB"], -1).mean(-1, keepdims=True) * .3
+    seen = np.stack([sky["Combined"][c] for c in "RGB"], -1)
+    albedo = albedo + shine * np.clip(seen / np.maximum(seen.mean(-1, keepdims=True), 1e-5), .5, 1.6)
     n = sky["Normal"]
     normal = np.stack([n["X"], n["Z"], n["Y"]], -1)      # the shader's axes are x right, y up, z ahead
     distance = FAR_KM * (cover - (1 - sky["Mist"]["Z"]))
@@ -312,9 +329,13 @@ def pack(name, renders, target):
     for which in ["sky", *range(len(SUNS))]:
         p = passes(renders / f"{which}.exr")
         lit = np.stack([p["Combined"][c] for c in "RGB"], -1).mean(-1)
-        own = np.stack([p["Diffuse Color"][c] for c in "RGB"], -1).mean(-1)
+        own = np.stack([p["Diffuse Color"][c] + p["Glossy Color"][c] * .3 for c in "RGB"], -1).mean(-1)
         lights.append(np.where(own > 1e-5, lit / np.maximum(own, 1e-5), 0) * cover)
-    full = bleed(cover, np.concatenate([albedo, normal, distance[..., None], np.stack(lights, -1)], -1).astype(np.float32))
+    windows = []
+    if (renders / "mirror.exr").exists():
+        seen = passes(renders / "mirror.exr")["Combined"]
+        windows = [np.stack([seen[c] for c in "RGB"], -1).mean(-1), next(iter(sky["glow"].values()))]
+    full = bleed(cover, np.concatenate([albedo, normal, distance[..., None], np.stack(lights + windows, -1)], -1).astype(np.float32))
     direction = full[..., 3:6] / np.maximum(np.linalg.norm(full[..., 3:6], axis=-1, keepdims=True), 1e-6)
     out = {"cover": cover, "depth": np.log2(np.maximum(full[..., 6], NEAR_KM) / NEAR_KM) / math.log2(FAR_KM / NEAR_KM),
            "sky": np.sqrt(np.maximum(full[..., 7], 0)) * .9}
@@ -323,6 +344,8 @@ def pack(name, renders, target):
         out[f"normal-{c}"] = direction[..., i] * .5 + .5
     for i in range(len(SUNS)):
         out[f"sun{i}"] = np.sqrt(np.maximum(full[..., 8 + i], 0)) * .9
+    if windows:
+        out["gloss"], out["glow"] = full[..., -2], np.sqrt(np.maximum(full[..., -1], 0))
     target.mkdir(parents=True, exist_ok=True)
 
     def write(item):

@@ -4,22 +4,29 @@
 
 Poly Haven assets are CC0. Elevation is from Terrain Tiles on AWS; the area is in the United States,
 where the source is USGS 3DEP (public domain).
+Buildings are the 3-D Building Model on NYC Open Data, surveyed in 2014.
 """
+import io
 import json
 import math
+import shutil
 import sys
 import urllib.request
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-MODELS = {"fir_tree_01": "1k"}
+MODELS = {"fir_tree_01": "1k", "tree_small_02": "1k", "island_tree_02": "1k"}
 TEXTURES = {"rock_face_03": "4k", "aerial_rocks_02": "4k", "forest_floor": "2k", "grass_ground": "2k"}
 # name: zoom, latitude, longitude, and tiles across at zoom 12 (Web Mercator), which fixes the area covered.
 ELEVATION = {"tetons": (14, 43.76, -110.76, 5)}
 
 
-def get(url):
-    request = urllib.request.Request(url, headers={"User-Agent": "asset-fetch/1.0"})
+BUILDINGS = "https://maps.nyc.gov/download/3dmodel/DA_WISE_GML.zip"
+
+
+def get(url, part=None):
+    request = urllib.request.Request(url, headers={"User-Agent": "asset-fetch/1.0", **({"Range": f"bytes={part[0]}-{part[1]}"} if part else {})})
     with urllib.request.urlopen(request, timeout=120) as response:
         return response.read()
 
@@ -31,6 +38,49 @@ def save(job):
     file.parent.mkdir(parents=True, exist_ok=True)
     part = file.with_name(file.name + ".part")
     part.write_bytes(get(url))
+    part.rename(file)
+
+
+class Remote(io.RawIOBase):
+    """A file on a server, read in parts."""
+
+    def __init__(self, url):
+        self.url, self.at = url, 0
+        request = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "asset-fetch/1.0"})
+        with urllib.request.urlopen(request, timeout=60) as response:
+            self.size = int(response.headers["Content-Length"])
+
+    def readable(self):
+        return True
+
+    seekable = readable
+
+    def tell(self):
+        return self.at
+
+    def seek(self, offset, whence=0):
+        self.at = (0, self.at, self.size)[whence] + offset
+        return self.at
+
+    def readinto(self, buffer):
+        if self.at >= self.size:
+            return 0
+        data = get(self.url, (self.at, min(self.size, self.at + len(buffer)) - 1))
+        buffer[:len(data)] = data
+        self.at += len(data)
+        return len(data)
+
+
+def save_buildings(cache):
+    """Central Manhattan only: 40 MB out of a 900 MB archive."""
+    file = cache / "city" / "manhattan.gml"
+    if file.exists():
+        return
+    file.parent.mkdir(parents=True, exist_ok=True)
+    part = file.with_name(file.name + ".part")
+    with zipfile.ZipFile(io.BufferedReader(Remote(BUILDINGS), 1 << 23)) as archive, \
+            archive.open("DA_WISE_GMLs/DA12_3D_Buildings_Merged.gml") as source, part.open("wb") as target:
+        shutil.copyfileobj(source, target, 1 << 20)
     part.rename(file)
 
 
@@ -70,7 +120,9 @@ def jobs(cache):
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit("usage: fetch_assets.py <cache folder>")
-    work = list(jobs(Path(sys.argv[1]).expanduser()))
+    cache = Path(sys.argv[1]).expanduser()
+    work = list(jobs(cache))
     with ThreadPoolExecutor(16) as pool:
         list(pool.map(save, work))
-    print(f"{len(work)} files ready")
+    save_buildings(cache)
+    print(f"{len(work) + 1} files ready")

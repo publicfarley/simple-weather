@@ -28,8 +28,11 @@ struct ScenerySize: Equatable, Sendable {
     let height: Int
 
     init(for biome: Biome) {
-        // Mountains are rendered in Blender; the others are still from the browser prototype.
-        (width, height) = biome == .mountains ? (3600, 1344) : (2400, 896)
+        // Mountains and the city are rendered in Blender; the others are still from the browser prototype.
+        switch biome {
+        case .mountains, .city: (width, height) = (3600, 1344)
+        case .coast, .desert, .prairie: (width, height) = (2400, 896)
+        }
     }
 }
 

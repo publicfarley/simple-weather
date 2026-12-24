@@ -358,7 +358,8 @@ fragment float4 drawLand(Fragment in [[stage_in]], constant Scene &scene [[buffe
         float3 above = mix(skyMap.sample(smooth, at(to), level(0)).rgb, airColor(to.x, scene, skyMap),
                            .25 + .65 * smoothstep(.4, .9, scene.cover));
         float3 seen = mix(airColor(.5, scene, skyMap) * .30, above, up);
-        float fresnel = .10 + .90 * pow(1 - saturate(dot(-d, n)), 4.0);
+        float facing = mix(.10, .42, smoothstep(.35, .85, gloss));       // coated glass reflects more than water
+        float fresnel = facing + (1 - facing) * pow(1 - saturate(dot(-d, n)), 4.0);
         color = mix(color, seen, fresnel * gloss * smoothstep(.0, .35, sky + .1));
         color += beam * gloss * sun * .05;
     }
