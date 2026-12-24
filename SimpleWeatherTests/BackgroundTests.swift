@@ -11,7 +11,7 @@ private final class BundleToken {}
 
 /// Average colors of an image in a coarse grid, top row first.
 struct ColorGrid: Equatable {
-    /// How far any one channel (0...255) may be from the prototype's.
+    /// How far any one channel (0...255) may be from the reference's.
     static let tolerance = 5.0
 
     let columns: Int
@@ -19,7 +19,8 @@ struct ColorGrid: Equatable {
     /// RGB, row by row.
     var values: [Double]
 
-    /// References are prototype stills shrunk to one pixel a cell. To capture one again, restore the
+    /// Mountain references are this renderer's own approved stills, averaged by the initializer below.
+    /// The others are prototype stills shrunk to one pixel a cell. To capture one again, restore the
     /// prototype (see docs/decisions.md), open
     /// `index.html#still=1&bare=1&cards=0&wide=1&place=banff&hour=15&condition=partly` at 402 x 874 points
     /// and 2x, save the canvas, and scale it to 8 x 16 by area averaging. Rain and snow
@@ -146,8 +147,8 @@ struct BackgroundRendererTests {
         return try await BackgroundRenderer(engine: engine, plate: PlateTextures.load(SceneryPlate.load(biome), engine: engine))
     }
 
-    @Test("a still matches the prototype", arguments: StillCase.all)
-    func matchesPrototype(scene: StillCase) async throws {
+    @Test("a still matches its reference", arguments: StillCase.all)
+    func matchesReference(scene: StillCase) async throws {
         let reference = try ColorGrid(reference: scene.name)
         let picture = try await still(scene, with: renderer(for: scene.biome))
         let grid = ColorGrid(picture, columns: reference.columns, rows: reference.rows)
@@ -240,8 +241,8 @@ private actor PlateSource {
             failures -= 1
             throw SceneryError.missing("\(biome)")
         }
-        let blank = [UInt8](repeating: 0, count: SceneryPlate.width * SceneryPlate.height * 4)
-        return SceneryPlate(colour: blank, normal: blank, depth: blank, left: blank, right: blank)
+        let size = ScenerySize(for: biome), blank = [UInt8](repeating: 0, count: size.width * size.height * 4)
+        return SceneryPlate(size: size, colour: blank, normal: blank, depth: blank, left: blank, right: blank)
     }
 }
 

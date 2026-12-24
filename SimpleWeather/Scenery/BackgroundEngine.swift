@@ -86,7 +86,7 @@ struct BackgroundPipelines: Sendable {
     }
 }
 
-/// One kind of scenery in GPU memory, about 57 MB.
+/// One kind of scenery in GPU memory: about 69 MB for mountains and 29 MB for the others, or twice that on older devices.
 @MainActor
 struct PlateTextures {
     /// In the order the land shader takes them.
@@ -100,25 +100,29 @@ struct PlateTextures {
     @concurrent
     private nonisolated static func upload(_ plate: SceneryPlate, device: any MTLDevice,
                                            queue: any MTLCommandQueue) async throws -> sending [any MTLTexture] {
-        let width = SceneryPlate.width, height = SceneryPlate.height
-        let textures = try [plate.colour, plate.normal, plate.depth, plate.left, plate.right].map { pixels in
+        let (width, height) = (plate.size.width, plate.size.height)
+        // The GPU packs textures to half their size, with errors too small to see. Older devices can't.
+        let compression = device.supportsFamily(.apple8) ? MTLTextureCompressionType.lossy : .lossless
+        // Made before the encoder, which must not be dropped half way.
+        let copies = try [plate.colour, plate.normal, plate.depth, plate.left, plate.right].map { pixels in
             let texture = try device.texture(.rgba8Unorm, width: width, height: height, usage: .shaderRead,
-                                             isMipmapped: true, storage: .shared)
-            pixels.withUnsafeBytes { bytes in
-                if let start = bytes.baseAddress {
-                    texture.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: start, bytesPerRow: width * 4)
-                }
-            }
-            return texture
+                                             isMipmapped: true, compression: compression)
+            guard let buffer = device.makeBuffer(bytes: pixels, length: pixels.count) else { throw BackgroundError.unavailable("buffer") }
+            return (buffer, texture)
         }
         guard let commands = queue.makeCommandBuffer(), let blit = commands.makeBlitCommandEncoder()
         else { throw BackgroundError.unavailable("blit encoder") }
-        for texture in textures { blit.generateMipmaps(for: texture) }
+        for (buffer, texture) in copies {
+            blit.copy(from: buffer, sourceOffset: 0, sourceBytesPerRow: width * 4, sourceBytesPerImage: buffer.length,
+                      sourceSize: MTLSize(width: width, height: height, depth: 1),
+                      to: texture, destinationSlice: 0, destinationLevel: 0, destinationOrigin: MTLOrigin())
+            blit.generateMipmaps(for: texture)
+        }
         blit.endEncoding()
         commands.commit()
         await queue.finish()
         try commands.checkCompleted()
-        return textures
+        return copies.map(\.1)
     }
 }
 
@@ -141,10 +145,11 @@ extension MTLCommandBuffer {
 
 extension MTLDevice {
     func texture(_ format: MTLPixelFormat, width: Int, height: Int, usage: MTLTextureUsage, isMipmapped: Bool = false,
-                 storage: MTLStorageMode = .private) throws -> any MTLTexture {
+                 compression: MTLTextureCompressionType = .lossless) throws -> any MTLTexture {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: isMipmapped)
         descriptor.usage = usage
-        descriptor.storageMode = storage
+        descriptor.storageMode = .private
+        descriptor.compressionType = compression
         guard let texture = makeTexture(descriptor: descriptor) else { throw BackgroundError.unavailable("texture") }
         return texture
     }

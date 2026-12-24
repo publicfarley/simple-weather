@@ -6,7 +6,7 @@ import Testing
 import UniformTypeIdentifiers
 import WeatherCore
 
-/// One plate, with pixels captured by decoding the same files in Chrome. The points were chosen so
+/// One plate, with pixels captured by decoding the same files in Chrome, or in ffmpeg for mountains. The points were chosen so
 /// that swapped layers, a flipped picture or a color conversion would all miss the tolerance.
 /// The tolerance covers Chrome's dithering and one extra round of compression.
 struct PlateCase: Sendable, CustomTestStringConvertible {
@@ -34,9 +34,9 @@ struct PlateCase: Sendable, CustomTestStringConvertible {
             Sample(1668, 192, [[80, 77, 44, 0], [103, 221, 70, 0], [200, 0, 209, 0], [18, 98, 184, 0], [13, 48, 147, 0]])
         ]),
         PlateCase(biome: .mountains, samples: [
-            Sample(692, 519, [[80, 88, 48, 253], [166, 158, 29, 0], [192, 0, 147, 0], [18, 57, 116, 0], [0, 42, 140, 0]]),
-            Sample(292, 531, [[74, 83, 43, 253], [188, 124, 12, 0], [194, 0, 119, 0], [24, 59, 68, 0], [0, 36, 132, 0]]),
-            Sample(1060, 498, [[80, 86, 48, 253], [115, 180, 37, 0], [202, 0, 176, 0], [22, 70, 150, 0], [0, 65, 145, 0]])
+            Sample(970, 921, [[113, 129, 71, 255], [203, 138, 25, 0], [148, 0, 92, 0], [0, 71, 81, 0], [0, 54, 83, 0]]),
+            Sample(426, 1111, [[109, 121, 71, 255], [160, 182, 16, 0], [131, 0, 101, 0], [0, 33, 60, 0], [0, 49, 116, 0]]),
+            Sample(85, 1122, [[85, 100, 60, 255], [179, 214, 46, 0], [135, 0, 101, 0], [0, 42, 19, 0], [0, 68, 100, 0]])
         ]),
         PlateCase(biome: .desert, samples: [
             Sample(675, 511, [[108, 90, 66, 253], [191, 150, 47, 0], [101, 0, 162, 0], [8, 26, 57, 0], [0, 131, 210, 0]]),
@@ -87,14 +87,16 @@ private func writeGreyPNG(_ values: [UInt8], width: Int, height: Int, to url: UR
 
 @Suite("Scenery plates")
 struct SceneryPlateTests {
-    @Test("pixels match the browser's", arguments: PlateCase.all)
+    @Test("pixels match another decoder's", arguments: PlateCase.all)
     func pixels(_ expected: PlateCase) async throws {
         let plate = try await SceneryPlate.load(expected.biome)
 
         let textures = [plate.colour, plate.normal, plate.depth, plate.left, plate.right]
-        try #require(textures.allSatisfy { $0.count == 2400 * 896 * 4 })
+        let size = plate.size
+        #expect(size.width * 28 == size.height * 75, "shape")
+        try #require(textures.allSatisfy { $0.count == size.width * size.height * 4 })
         for sample in expected.samples {
-            let start = (sample.y * 2400 + sample.x) * 4
+            let start = (sample.y * size.width + sample.x) * 4
             for (texture, pixel) in zip(textures, sample.pixels) {
                 let actual = Array(texture[start ..< start + 4])
                 #expect(zip(actual, pixel).allSatisfy { abs(Int($0) - Int($1)) <= 5 },

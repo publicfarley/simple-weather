@@ -65,7 +65,7 @@ and an unreadable file counts as empty.
 - `Biome` picks one of five kinds of scenery (coast, mountains, desert, city, prairie) by looking the
   coordinate up in a world map in the app. It works offline. The scenery is generic, not the real place.
 - `SceneryLibrary` loads the scenery of every saved place ahead of time and shares it between places.
-  Each kind holds about 57 MB, and scenery not in use is released when memory runs low.
+  Mountains hold about 69 MB and the others about 29 MB (twice that before A15 and M2), and scenery not in use is released when memory runs low.
 - `BackgroundRenderer` draws the sky, clouds, land, rain, snow and lightning. `WeatherBackground`
   cross-fades from one scene to the next.
 - It runs at 30 fps, shows a still for Reduce Motion and Low Power Mode, and stops when the app isn't

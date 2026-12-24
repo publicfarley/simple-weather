@@ -22,13 +22,22 @@ actor SceneryActor {
     nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 }
 
-/// One kind of scenery as layers, not a finished picture: the land shader relights them for the
-/// current sun and weather. Each texture is RGBA, 8 bits a channel, top row first. The files were
-/// built by the browser prototype's tools (see docs/decisions.md).
-struct SceneryPlate: Equatable, Sendable {
-    static let width = 2400
-    static let height = 896
+/// Pixels in each layer. Every size has the same shape, 75:28, which the land shader relies on.
+struct ScenerySize: Equatable, Sendable {
+    let width: Int
+    let height: Int
 
+    init(for biome: Biome) {
+        // Mountains are rendered in Blender; the others are still from the browser prototype.
+        (width, height) = biome == .mountains ? (3600, 1344) : (2400, 896)
+    }
+}
+
+/// One kind of scenery as layers, not a finished picture: the land shader relights them for the
+/// current sun and weather. Each texture is RGBA, 8 bits a channel, top row first. See docs/decisions.md for
+/// how the files are made.
+struct SceneryPlate: Equatable, Sendable {
+    let size: ScenerySize
     /// Color, and coverage in alpha.
     let colour: [UInt8]
     /// Surface direction, and window glow in alpha.
@@ -42,6 +51,7 @@ struct SceneryPlate: Equatable, Sendable {
 
     @SceneryActor
     static func load(_ biome: Biome, from bundle: Bundle = .main) async throws -> SceneryPlate {
+        let size = ScenerySize(for: biome), width = size.width, height = size.height
         /// Puts one grey layer in each channel of a texture. A channel without a layer stays 0.
         func gather(_ names: String?...) throws -> [UInt8] {
             var texture = [UInt8](repeating: 0, count: width * height * 4)
@@ -55,6 +65,7 @@ struct SceneryPlate: Equatable, Sendable {
         // Only the city has windows.
         let isCity = biome == .city
         return try SceneryPlate(
+            size: size,
             colour: gather("colour-r", "colour-g", "colour-b", "cover"),
             normal: gather("normal-r", "normal-g", "normal-b", isCity ? "glow" : nil),
             depth: gather("depth", isCity ? "gloss" : nil, "sky"),
