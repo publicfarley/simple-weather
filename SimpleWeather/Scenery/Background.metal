@@ -191,26 +191,41 @@ fragment float4 drawSky(Fragment in [[stage_in]], constant Scene &scene [[buffer
 
 static float cloudThickness(constant Scene &scene) { return mix(1.1, 2.3, max(scene.dark, scene.cover * .4)); }
 
-static float cloudDensity(float3 p, bool fine, float2 drift, constant Scene &scene, texture3d<float> noise) {
+/// How much cloud is at a point, 0...1. `fine` adds the billows, and returns in `crease` how deep between them the point is.
+static float cloudDensity(float3 p, bool fine, float2 drift, constant Scene &scene, texture3d<float> noise, thread float &crease) {
     float h = (p.y - CLOUD_BASE) / cloudThickness(scene);
+    crease = 0;
     if (h < 0 || h > 1) return 0;
     float3 q = p + float3(drift.x, 0, drift.y);
     float region = noise.sample(tiling, float3(q.xz * .055, .37)).b;
-    float base = noise.sample(tiling, q * float3(.21, .30, .21)).r;
-    float n = smoothstep(.22, .74, base) * .68 + smoothstep(.25, .75, region) * .32;
+    float2 base = noise.sample(tiling, q * float3(.26, .34, .26)).rb;
+    float n = smoothstep(.22, .74, base.x) * .68 + smoothstep(.25, .75, region) * .32;
     // Broken cloud has rounded tops; a full deck is flat and fills the layer.
     float deck = smoothstep(.6, .95, scene.cover);
     float top = mix(1 - smoothstep(.25, 1.0, h), 1 - smoothstep(.7, 1.0, h), deck);
-    float shape = smoothstep(0.0, mix(.10, .04, deck), h) * top;
+    float shape = smoothstep(0.0, mix(.16, .04, deck), h) * top;
     float cut = mix(.86, .02, pow(scene.cover, .8));
-    float d = saturate((n * mix(shape, 1.0, deck * .3) - cut) / .42) * shape;
+    float d = saturate((n * mix(shape, 1.0, deck * .3) - cut) / mix(.30, .42, deck)) * shape;
     if (fine && d > 0) {
-        float e = noise.sample(tiling, q * float3(.83, .95, .83) + float3(0, drift.x * .05, 0)).g;
-        e = mix(1 - e, e, saturate(h * 4));     // wispy base, billowy top
-        float e2 = noise.sample(tiling, q * 2.3).g * .65 + noise.sample(tiling, q * 6.1).g * .35;
-        d = saturate((d - (1 - d) * (1 - e * .7 - e2 * .3) * mix(1.15, .6, deck)) * 1.5);
+        // Bending the fine noise with the coarse keeps billows from looking stamped.
+        float3 bent = q + (base.y - .5) * float3(.35, .20, -.35);
+        float large = noise.sample(tiling, bent * float3(.38, .46, .38) + float3(0, drift.x * .05, 0)).g;
+        float small = noise.sample(tiling, bent * 1.15).g, tiny = noise.sample(tiling, bent * 4.3).g;
+        float billow = large * .56 + small * .29 + tiny * .15;
+        billow = mix(1 - billow, billow, saturate(.35 + h * 5));     // wispy base, billowy top
+        crease = 1 - smoothstep(.34, .66, large * .7 + small * .3);
+        // Thin edges fray into wisps; the thick middle keeps its round shapes.
+        // Under a mostly clear sky, lone clouds are thin and soft.
+        float fair = smoothstep(.12, .44, scene.cover);
+        float carve = (1 - billow) * mix(mix(1.45, 1.05, fair), .6, deck) + (.62 - tiny) * mix(.75, .2, deck) * (1 - d);
+        d = saturate((d - carve * (1 - d * .55)) * mix(mix(1.0, 2.6, fair), 1.5, deck));
     }
     return d;
+}
+
+static float cloudDensity(float3 p, bool fine, float2 drift, constant Scene &scene, texture3d<float> noise) {
+    float crease;
+    return cloudDensity(p, fine, drift, scene, noise, crease);
 }
 
 static float phase(float mu, float g) { return (1 - g * g) / (4 * M_PI_F * pow(1 + g * g - 2 * g * mu, 1.5)); }
@@ -242,17 +257,17 @@ static float4 marchClouds(float2 uv, float2 pixel, constant Scene &scene, consta
     for (int i = 0; i < steps; i++) {
         float t = start + (float(i) + jitter) * dt;
         float3 p = d * t;
-        float density = cloudDensity(p, true, pass.drift, scene, noise);
+        float crease, density = cloudDensity(p, true, pass.drift, scene, noise, crease);
         if (density <= .003) continue;
         float shade = 0, stride = .09;
         for (int j = 0; j < 5; j++) {
             float reach = float(j) * float(j) * .55 + .5;
-            shade += cloudDensity(p + scene.lightDirection * stride * reach, j < 1, pass.drift, scene, noise) * stride * (float(j) + .6);
+            shade += cloudDensity(p + scene.lightDirection * stride * reach, j < 2, pass.drift, scene, noise) * stride * (float(j) + .6);
         }
         shade *= sigma;
         float direct = 0, a = 1, b = 1, g = 1;
         for (int k = 0; k < 4; k++) {           // octaves approximate multiple scattering
-            direct += b * mix(phase(mu, .72 * g), phase(mu, -.22 * g), .38) * exp(-shade * a);
+            direct += b * mix(phase(mu, .72 * g), phase(mu, -.22 * g), .38) * exp(-shade * a) * (k == 0 ? 1.35 : 1);
             a *= .38;
             b *= .58;
             g *= .5;
@@ -260,6 +275,8 @@ static float4 marchClouds(float2 uv, float2 pixel, constant Scene &scene, consta
         float h = saturate((p.y - CLOUD_BASE) / thickness);
         float3 ambient = skyLight * mix(mix(.52, .30, scene.dark), 1.0, h) * mix(1.0, .42, scene.dark * (1 - h))
             + deckLight * mix(1.35, .55, density);
+        // Less sky reaches the creases between billows.
+        ambient *= mix(1.22, .50, crease * (1 - .5 * smoothstep(.6, .95, scene.cover)));
         float kept = exp(-sigma * density * dt), added = through * (1 - kept);
         light += added * (scene.lightColor * direct * .95 + ambient);
         distance += added * t;

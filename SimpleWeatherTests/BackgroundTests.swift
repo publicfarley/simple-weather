@@ -19,12 +19,9 @@ struct ColorGrid: Equatable {
     /// RGB, row by row.
     var values: [Double]
 
-    /// Mountain references are this renderer's own approved stills, averaged by the initializer below.
-    /// The others are prototype stills shrunk to one pixel a cell. To capture one again, restore the
-    /// prototype (see docs/decisions.md), open
-    /// `index.html#still=1&bare=1&cards=0&wide=1&place=banff&hour=15&condition=partly` at 402 x 874 points
-    /// and 2x, save the canvas, and scale it to 8 x 16 by area averaging. Rain and snow
-    /// need 67 x 92, or their drops and flakes average away.
+    /// References are this renderer's own approved stills, averaged to one pixel a cell by the
+    /// initializer below. To capture one again after an approved change of look, save the grid as a PNG.
+    /// Rain and snow need 67 x 92, or their drops and flakes average away.
     init(reference name: String) throws {
         let url = try #require(Bundle(for: BundleToken.self).url(forResource: "reference-\(name)", withExtension: "png"))
         let source = try #require(CGImageSourceCreateWithURL(url as CFURL, nil))

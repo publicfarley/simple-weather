@@ -20,7 +20,7 @@ final class BackgroundRenderer {
     nonisolated static let pixelFormat = MTLPixelFormat.bgra8Unorm
     /// How large cloud pictures are beside the screen. Clouds are soft, and they are most of the GPU's
     /// work, which grows with the square of this. Everything else is drawn at full size.
-    nonisolated static let cloudScale = 0.5
+    nonisolated static let cloudScale = 0.75
 
     private let engine: BackgroundEngine
     private let plate: PlateTextures?
