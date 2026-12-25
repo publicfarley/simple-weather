@@ -4,6 +4,7 @@ import WeatherCore
 struct WeatherContentView: View {
     let window: WindowID
     @Binding var showingAbout: Bool
+    @Binding var showingGallery: Bool
 
     @Environment(Store<AppFeature>.self) private var store
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -24,7 +25,7 @@ struct WeatherContentView: View {
         // One view for every state, so the background stays and cross-fades while the forecast changes.
         ZStack {
             if showingAbout {
-                AboutView(showingAbout: $showingAbout)
+                AboutView(showingGallery: $showingGallery)
                     .toolbar {
                         ToolbarItem(placement: .navigationBarTrailing) {
                             Button("Done") {
@@ -240,7 +241,7 @@ enum DashboardColumns: Equatable {
 #if DEBUG
 #Preview {
     @Previewable @State var showingAbout = false
-    WeatherContentView(window: WindowID(rawValue: UUID()), showingAbout: $showingAbout)
+    WeatherContentView(window: WindowID(rawValue: UUID()), showingAbout: $showingAbout, showingGallery: .constant(false))
         .environment(Store<AppFeature>(initial: .init(), environment: .preview))
 }
 #endif

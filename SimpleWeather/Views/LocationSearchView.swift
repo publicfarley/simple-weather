@@ -45,7 +45,6 @@ struct LocationSearchView: View {
             }
         }
         .onAppear { isSearchFocused = true }
-        .onDisappear { store.dispatch(.search(.reset, in: window)) }
     }
 
     @ViewBuilder

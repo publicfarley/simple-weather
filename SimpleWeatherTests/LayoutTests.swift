@@ -37,6 +37,60 @@ struct RootLayoutTests {
     func compact(sizeClass: UserInterfaceSizeClass?) { #expect(RootLayout(sizeClass) == .stack) }
 }
 
+@Suite("Screens open in a window")
+struct RootScreensTests {
+    /// Every mix of open screens.
+    private static let all: [RootScreens] = (0 ..< 16).map { bits in
+        RootScreens(locationList: bits & 1 != 0, addPlace: bits & 2 != 0, about: bits & 4 != 0, gallery: bits & 8 != 0)
+    }
+
+    @Test("choosing a place closes everything over it, the gallery too", arguments: all, [RootLayout.stack, .sidebar])
+    func show(open: RootScreens, layout: RootLayout) {
+        var screens = open
+        screens.perform(.show(.current), in: layout)
+        #expect(screens == RootScreens())
+    }
+
+    @Test("About closes everything over it", arguments: all, [RootLayout.stack, .sidebar])
+    func about(open: RootScreens, layout: RootLayout) {
+        var screens = open
+        screens.perform(.about, in: layout)
+        #expect(screens == RootScreens(about: true))
+    }
+
+    @Test("Add a Place opens on top of the list in a stack, and alone beside the sidebar", arguments: all)
+    func addPlace(open: RootScreens) {
+        var stack = open, sidebar = open
+        stack.perform(.addPlace, in: .stack)
+        sidebar.perform(.addPlace, in: .sidebar)
+        #expect(stack == RootScreens(locationList: true, addPlace: true))
+        #expect(sidebar == RootScreens(addPlace: true))
+    }
+
+    @Test("a refresh leaves every screen open", arguments: all)
+    func refresh(open: RootScreens) {
+        var screens = open
+        screens.perform(.refresh, in: .stack)
+        #expect(screens == open)
+    }
+
+    @Test("Add a Place stays open as a window widens and narrows")
+    func addPlaceSurvivesResizing() {
+        var screens = RootScreens(locationList: true, addPlace: true)
+        screens.adapt(to: .sidebar)
+        #expect(screens == RootScreens(addPlace: true))
+        screens.adapt(to: .stack)
+        #expect(screens == RootScreens(locationList: true, addPlace: true))
+    }
+
+    @Test("the gallery stays open as a window widens and narrows", arguments: [RootLayout.stack, .sidebar])
+    func gallerySurvivesResizing(layout: RootLayout) {
+        var screens = RootScreens(about: true, gallery: true)
+        screens.adapt(to: layout)
+        #expect(screens == RootScreens(about: true, gallery: true))
+    }
+}
+
 @Suite("Location card size")
 @MainActor
 struct LocationCardSizeTests {

@@ -11,9 +11,7 @@ struct LocationTabView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
-    @State private var showingLocationList = false
-    @State private var showingAbout = false
-    @State private var showingAddPlace = false
+    @State private var screens = RootScreens()
 
     private var layout: RootLayout { RootLayout(horizontalSizeClass) }
 
@@ -26,7 +24,7 @@ struct LocationTabView: View {
             switch layout {
             case .sidebar:
                 // About takes the whole window rather than the detail column.
-                if showingAbout {
+                if screens.about {
                     aboutScreen
                 } else {
                     splitLayout
@@ -40,37 +38,29 @@ struct LocationTabView: View {
                 store.dispatch(.scenePhaseBecameActive(in: window, at: Date()))
             }
         }
+        // Not when the sheet disappears: it also does when the layout changes, and opens again with the same search.
+        .onChange(of: screens.addPlace) { _, isShown in
+            if !isShown { store.dispatch(.search(.reset, in: window)) }
+        }
         .focusedSceneValue(\.weatherWindow, focusedWindow)
     }
 
     private var focusedWindow: FocusedWeatherWindow {
         FocusedWeatherWindow(id: window, places: store.state.places.saved.map { MenuPlace(id: $0.id, name: $0.shortName) },
-                             layout: layout, canRefresh: !showingAbout, perform: perform)
+                             layout: layout, canRefresh: !screens.about, perform: perform)
     }
 
     private func perform(_ command: WindowCommand) {
+        screens.perform(command, in: layout)
         switch command {
-        case .addPlace:
-            showingAbout = false
-            // On top of the list, so the new place is in view afterwards.
-            if layout == .stack { showingLocationList = true }
-            showingAddPlace = true
+        case .addPlace, .about:
+            break
         case .refresh:
             store.dispatch(.refreshRequested(in: window, at: Date()))
-        case .about:
-            closeSheets()
-            showingAbout = true
         case let .show(place):
-            closeSheets()
-            showingAbout = false
             store.dispatch(place == .current ? .useCurrentLocationTapped(in: window, at: Date())
                                              : .selected(place, in: window, at: Date()))
         }
-    }
-
-    private func closeSheets() {
-        showingAddPlace = false
-        showingLocationList = false
     }
 
     /// The store is passed explicitly: on Mac, a sheet from a split view doesn't inherit it,
@@ -82,13 +72,13 @@ struct LocationTabView: View {
 
     private var stackLayout: some View {
         NavigationStack {
-            WeatherContentView(window: window, showingAbout: $showingAbout)
-                .navigationTitle(showingAbout ? "" : title)
+            WeatherContentView(window: window, showingAbout: $screens.about, showingGallery: $screens.gallery)
+                .navigationTitle(screens.about ? "" : title)
                 .navigationBarTitleDisplayMode(.large)
                 .toolbar {
-                    if !showingAbout {
+                    if !screens.about {
                         ToolbarItem(placement: .navigationBarLeading) {
-                            Button(action: { showingLocationList = true }) {
+                            Button(action: { screens.locationList = true }) {
                                 Image(systemName: "location.circle")
                                     .imageScale(.large)
                                     .accessibilityLabel("Locations")
@@ -96,23 +86,25 @@ struct LocationTabView: View {
                         }
                     }
                 }
+                .navigationDestination(isPresented: $screens.gallery) { BackgroundGalleryView() }
         }
         .sceneryBars()
-        .sheet(isPresented: $showingLocationList) {
-            LocationListView(window: window, onAdd: { showingAddPlace = true })
+        .sheet(isPresented: $screens.locationList) {
+            LocationListView(window: window, onAdd: { screens.addPlace = true })
                 .environment(store)
-                .sheet(isPresented: $showingAddPlace) { addPlaceSheet }
+                .sheet(isPresented: $screens.addPlace) { addPlaceSheet }
         }
-        .onAppear { showingAddPlace = false }
+        .onAppear { screens.adapt(to: .stack) }
     }
 
     private var aboutScreen: some View {
         NavigationStack {
-            AboutView(showingAbout: $showingAbout)
+            AboutView(showingGallery: $screens.gallery)
+                .navigationDestination(isPresented: $screens.gallery) { BackgroundGalleryView() }
                 .toolbar {
                     ToolbarItem(placement: .navigationBarTrailing) {
                         Button("Done") {
-                            showingAbout = false
+                            screens.about = false
                         }
                     }
                 }
@@ -121,13 +113,13 @@ struct LocationTabView: View {
 
     private var splitLayout: some View {
         NavigationSplitView {
-            LocationCardsList(window: window, onChoose: { showingAbout = false }, onAdd: { showingAddPlace = true })
+            LocationCardsList(window: window, onChoose: { screens.about = false }, onAdd: { screens.addPlace = true })
                 .navigationTitle("Locations")
                 .navigationSplitViewColumnWidth(min: 320, ideal: 360, max: 420)
         } detail: {
             NavigationStack {
-                WeatherContentView(window: window, showingAbout: $showingAbout)
-                    .navigationTitle(showingAbout ? "" : title)
+                WeatherContentView(window: window, showingAbout: $screens.about, showingGallery: $screens.gallery)
+                    .navigationTitle(screens.about ? "" : title)
                     .navigationBarTitleDisplayMode(.large)
             }
             .sceneryBars()
@@ -135,9 +127,8 @@ struct LocationTabView: View {
         // Side by side in portrait too, rather than the sidebar covering the forecast.
         .navigationSplitViewStyle(.balanced)
         // Not on the sidebar, which may be hidden when the menu bar asks for this.
-        .sheet(isPresented: $showingAddPlace) { addPlaceSheet }
-        // The sheet may be open when a window widens; the sidebar replaces it.
-        .onAppear { showingLocationList = false }
+        .sheet(isPresented: $screens.addPlace) { addPlaceSheet }
+        .onAppear { screens.adapt(to: .sidebar) }
     }
 }
 

@@ -70,6 +70,24 @@ struct PlacesFeatureTests {
         #expect(s.current?.name == "Toronto, ON, Canada")
     }
 
+    @Test("after a move, a failed or partial lookup is tried again until the new place has its own name and time zone",
+          arguments: [nil, GeocodedPlace(name: nil, timeZone: .gmt), GeocodedPlace(name: "Paris, France", timeZone: nil)])
+    func lookupRetriedAfterMove(incomplete: GeocodedPlace?) throws {
+        let eastern = try #require(TimeZone(identifier: "America/Toronto")), central = try #require(TimeZone(identifier: "Europe/Paris"))
+        var s = PlacesFeature.reduce(.init(), .currentCoordinateChanged(toronto)).state
+        s = PlacesFeature.reduce(s, .currentResolved(GeocodedPlace(name: "Toronto, ON, Canada", timeZone: eastern), toronto)).state
+        #expect(PlacesFeature.reduce(s, .currentCoordinateConfirmed).effects.isEmpty)
+
+        s = PlacesFeature.reduce(s, .currentCoordinateChanged(paris)).state
+        s = PlacesFeature.reduce(s, .currentResolved(incomplete, paris)).state
+        #expect(PlacesFeature.reduce(s, .currentCoordinateConfirmed).effects == [.reverseGeocode(paris)])
+
+        s = PlacesFeature.reduce(s, .currentResolved(GeocodedPlace(name: "Paris, France", timeZone: central), paris)).state
+        #expect(s.current?.name == "Paris, France")
+        #expect(s.current?.timeZone == central)
+        #expect(PlacesFeature.reduce(s, .currentCoordinateConfirmed).effects.isEmpty)
+    }
+
     @Test("add persists a new place")
     func add() {
         let id = PlaceID(rawValue: UUID())

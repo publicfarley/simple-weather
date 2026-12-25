@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct AboutView: View {
-    @Binding var showingAbout: Bool
+    @Binding var showingGallery: Bool
     @State private var animateContent = false
     
     // Get app version and build number
@@ -86,8 +86,9 @@ struct AboutView: View {
                             .foregroundColor(.white)
                             .padding(.bottom, 5)
 
-                        NavigationLink {
-                            BackgroundGalleryView()
+                        // Not a link: the window closes the gallery when a menu command shows something else.
+                        Button {
+                            showingGallery = true
                         } label: {
                             HStack {
                                 Label("Preview Every Background", systemImage: "photo.on.rectangle.angled")
@@ -164,6 +165,6 @@ struct AboutView: View {
 }
 
 #Preview {
-    NavigationStack { AboutView(showingAbout: .constant(true)) }
+    NavigationStack { AboutView(showingGallery: .constant(false)) }
         .environment(SceneryLibrary())
 }

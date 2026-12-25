@@ -28,6 +28,9 @@ public enum PlacesFeature: Feature {
     public struct State: Equatable, Sendable {
         public var saved: [Place]
         public var current: Place?
+        /// True once a lookup has found both the name and the time zone of the current coordinate. Until then
+        /// `current` may still carry those of the coordinate before.
+        var isCurrentResolved = false
 
         public init(saved: [Place] = [], current: Place? = nil) {
             self.saved = saved
@@ -96,12 +99,12 @@ public enum PlacesFeature: Feature {
             let name = s.current?.name ?? unnamedCurrent
             s.current = Place(id: .current, name: name, coordinate: coordinate, kind: .current,
                               timeZone: s.current?.timeZone)
+            s.isCurrentResolved = false
             return Reduced(s, effects: [.reverseGeocode(coordinate)])
 
         case .currentCoordinateConfirmed:
             // The lookup may have failed, so try again until it has found everything.
-            guard let current = s.current, current.name == unnamedCurrent || current.timeZone == nil
-            else { return Reduced(s) }
+            guard let current = s.current, !s.isCurrentResolved else { return Reduced(s) }
             return Reduced(s, effects: [.reverseGeocode(current.coordinate)])
 
         case let .currentResolved(geocoded, coordinate):
@@ -109,6 +112,7 @@ public enum PlacesFeature: Feature {
                   geocoded.name != nil || geocoded.timeZone != nil
             else { return Reduced(s) }
             s.current = current.with(name: geocoded.name, timeZone: geocoded.timeZone ?? current.timeZone)
+            if geocoded.name != nil, geocoded.timeZone != nil { s.isCurrentResolved = true }
             return Reduced(s)
 
         case let .timeZoneResolved(id, zone):
