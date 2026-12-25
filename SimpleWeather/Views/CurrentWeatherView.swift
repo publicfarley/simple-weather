@@ -6,9 +6,21 @@ struct CurrentWeatherView: View {
     let currentWeather: CurrentWeather
     /// Resolved by `PlacesFeature`; this view never geocodes.
     let locationName: String
+    /// Shows the location arrow, which means "where you are", so saved places go without.
+    var isCurrentLocation = false
 
     private func formatPrecipitation(_ precipitation: Measurement<UnitSpeed>) -> String {
         WeatherFormatting.precipitation(precipitation)
+    }
+
+    /// One text, so large sizes wrap between words. The word joiners keep "km/h" whole.
+    private var wind: String {
+        let speed = currentWeather.windSpeed.formatted(.measurement(width: .abbreviated, usage: .general))
+            .replacingOccurrences(of: "/", with: "\u{2060}/\u{2060}")
+        let direction = currentWeather.windDirection.map {
+            " from \($0.formatted(.measurement(width: .abbreviated, usage: .general)))"
+        }
+        return "Wind: \(speed)\(direction ?? "")"
     }
 
     // Maps the core's tint category to a Color
@@ -25,11 +37,13 @@ struct CurrentWeatherView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 4) {
-                Image(systemName: "location.fill")
-                    .font(.subheadline)
-                    .foregroundStyle(.cardSecondary)
-                    .accessibilityHidden(true)
-                
+                if isCurrentLocation {
+                    Image(systemName: "location.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(.cardSecondary)
+                        .accessibilityHidden(true)
+                }
+
                 Text(locationName)
                     .font(.subheadline)
                     .foregroundStyle(.cardSecondary)
@@ -64,10 +78,7 @@ struct CurrentWeatherView: View {
             // Wind Speed and Direction
             HStack {
                 Image(systemName: "wind").accessibilityHidden(true)
-                Text("Wind: \(currentWeather.windSpeed.formatted(.measurement(width: .abbreviated, usage: .general)))")
-                if let windDirection = currentWeather.windDirection {
-                    Text("from \(windDirection.formatted(.measurement(width: .abbreviated, usage: .general)))")
-                }
+                Text(wind)
             }
             .font(.callout)
             .foregroundStyle(.cardSecondary)

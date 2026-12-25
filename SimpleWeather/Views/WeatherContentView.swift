@@ -2,16 +2,18 @@ import SwiftUI
 import WeatherCore
 
 struct WeatherContentView: View {
+    let window: WindowID
     @Binding var showingAbout: Bool
 
     @Environment(Store<AppFeature>.self) private var store
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var animateCurrentWeather = false
     @State private var animateHourlyWeather = false
     @State private var dashboardColumns = DashboardColumns.one
 
     private var screen: ScreenState {
-        ScreenState.render(app: store.state, now: Date(), calendar: .current)
+        ScreenState.render(app: store.state, window: window, now: Date(), calendar: .current)
     }
 
     private var shownFetchDate: Date? {
@@ -41,7 +43,7 @@ struct WeatherContentView: View {
                 }
             }
         }
-        .weatherBackground(showingAbout ? nil : store.state.backgroundWeather, at: store.state.places.selected?.coordinate)
+        .weatherBackground(showingAbout ? nil : store.state.backgroundWeather(in: window), at: store.state.place(in: window)?.coordinate)
         .onChange(of: shownFetchDate, initial: true) { _, date in
             // Replay the entrance animation whenever new data arrives
             animateCurrentWeather = false
@@ -54,7 +56,7 @@ struct WeatherContentView: View {
         }
         .refreshable {
             // Waits for the forecast only, not the location request's timeout.
-            await store.dispatch(.refreshRequested(at: Date()), until: { !$0.isLoadingSelectedWeather })
+            await store.dispatch(.refreshRequested(in: window, at: Date()), until: { !$0.isLoadingWeather(in: window) })
         }
         .toolbar {
             if !showingAbout {
@@ -106,7 +108,7 @@ struct WeatherContentView: View {
                 .foregroundColor(.secondary)
             
             Button("Retry") {
-                store.dispatch(.refreshRequested(at: Date()))
+                store.dispatch(.refreshRequested(in: window, at: Date()))
             }
             .buttonStyle(.borderedProminent)
         }
@@ -148,7 +150,8 @@ struct WeatherContentView: View {
                     VStack(alignment: .leading, spacing: 20) {
                         CurrentWeatherView(
                             currentWeather: current,
-                            locationName: store.state.places.selected?.name ?? ""
+                            locationName: store.state.place(in: window)?.name ?? "",
+                            isCurrentLocation: store.state.place(in: window)?.kind == .current
                         )
                         .opacity(animateCurrentWeather ? 1.0 : 0.0)
                         .offset(y: animateCurrentWeather ? 0 : 30)
@@ -181,11 +184,7 @@ struct WeatherContentView: View {
                 // Refresh button
                 HStack {
                     Spacer()
-                    Button("Refresh Weather") {
-                        store.dispatch(.refreshRequested(at: Date()))
-                    }
-                    .buttonStyle(.bordered)
-                    .keyboardShortcut("r", modifiers: .command)
+                    RefreshButton { store.dispatch(.refreshRequested(in: window, at: Date())) }
                     Spacer()
                 }
                 .padding(.vertical, 10)
@@ -196,24 +195,44 @@ struct WeatherContentView: View {
             .frame(maxWidth: DashboardColumns.maxContentWidth)
             .frame(maxWidth: .infinity)
         }
-        .onGeometryChange(for: DashboardColumns.self) { proxy in
-            DashboardColumns(width: proxy.size.width)
+        .onGeometryChange(for: DashboardColumns.self) { [isAccessibilitySize = dynamicTypeSize.isAccessibilitySize] proxy in
+            DashboardColumns(width: proxy.size.width, isAccessibilitySize: isAccessibilitySize)
         } action: { dashboardColumns = $0 }
+    }
+}
+
+/// White on a dark tint over scenery, where the usual blue is lost against the sky.
+private struct RefreshButton: View {
+    let action: () -> Void
+
+    @Environment(\.isOverScenery) private var isOverScenery
+
+    var body: some View {
+        if isOverScenery {
+            Button("Refresh Weather", action: action)
+                .buttonStyle(.borderedProminent)
+                .tint(.black.opacity(0.45))
+                .foregroundStyle(.white)
+        } else {
+            Button("Refresh Weather", action: action)
+                .buttonStyle(.bordered)
+        }
     }
 }
 
 /// How many columns the forecast dashboard uses for the width it is given. Decided from the
 /// pane's actual width, not the device, so iPad split screen and Stage Manager windows
-/// get one column when narrow.
+/// get one column when narrow. Accessibility text sizes always get one, for longer lines.
 enum DashboardColumns: Equatable {
     case one, two
 
     /// Two columns each need room for the current conditions card and the daily rows.
-    static let twoColumnMinimumWidth: CGFloat = 700
-    static let maxContentWidth: CGFloat = 1100
+    static let twoColumnMinimumWidth: CGFloat = 640
+    /// Wider than any iPad, so cards line up with the title; it only holds back larger displays.
+    static let maxContentWidth: CGFloat = 1400
 
-    init(width: CGFloat) {
-        self = width >= Self.twoColumnMinimumWidth ? .two : .one
+    init(width: CGFloat, isAccessibilitySize: Bool) {
+        self = !isAccessibilitySize && width >= Self.twoColumnMinimumWidth ? .two : .one
     }
 }
 
@@ -221,7 +240,7 @@ enum DashboardColumns: Equatable {
 #if DEBUG
 #Preview {
     @Previewable @State var showingAbout = false
-    WeatherContentView(showingAbout: $showingAbout)
+    WeatherContentView(window: WindowID(rawValue: UUID()), showingAbout: $showingAbout)
         .environment(Store<AppFeature>(initial: .init(), environment: .preview))
 }
 #endif

@@ -26,7 +26,7 @@ State → View → Action → Reducer → State. Key decisions are recorded in `
 
 ```
 SimpleWeather/                      # iOS app target: views, App, and wiring only
-├── SimpleWeatherApp.swift          # App entry; owns the Store and the SceneryLibrary
+├── SimpleWeatherApp.swift          # App entry; owns the Store and the SceneryLibrary, starts shared work
 ├── Views/                          # SwiftUI views; render Store state, dispatch actions
 ├── Scenery/                        # Metal background: shaders, renderer, scenery images, world map
 ├── Models/                         # Display-model mappings
@@ -37,7 +37,7 @@ Packages/SimpleWeatherCore/         # Local Swift package
 │   ├── Domain/                     # Value types (Coordinate, Place, Forecast, ...)
 │   ├── Rules/                      # Pure functions (staleness, windows, formatting, ...)
 │   ├── Scene/                      # What the background shows: sun, weather look, scenery, motion
-│   ├── Features/                   # Reducers: Weather, Location, Places, Search, App, ScreenState
+│   ├── Features/                   # Reducers: Weather, Location, Places, Search, App; WindowState, ScreenState
 │   └── Feature.swift, Reduced.swift, Store.swift
 ├── Sources/WeatherLive/            # Adapters: WeatherKit, CoreLocation, MapKit
 └── Tests/WeatherCoreTests/         # Swift Testing suites
@@ -77,7 +77,30 @@ To see any weather, scenery and hour, open About, then Preview Every Background.
 
 Compact widths (iPhone, narrow iPad windows) show the weather in a stack with Locations as a sheet.
 Regular widths show Locations as a sidebar beside the weather; the forecast switches to two columns
-when the pane is at least 700 pt wide. About always takes the full window.
+when the pane is at least 640 pt wide, and stays in one column at accessibility text sizes. About
+always takes the full window.
+
+### Windows and the menu bar
+
+On iPad the app can have several windows. One `Store` serves them all: forecasts, saved places and the
+location are shared, while `WindowState` holds what each window has of its own (the place it shows and its
+search). Actions about one window carry its `WindowID`. Work the whole app shares starts in
+`SimpleWeatherApp.init`, not in a window, so closing a window never stops it.
+
+A window opens on My Location, or on the chosen place with Open in New Window. Coming back to the app keeps
+each window's place and refetches only stale weather. After a full quit, every window starts on My Location.
+
+The menu bar acts on the focused window, which publishes a `FocusedWeatherWindow`. The menus must read
+nothing else: a change rebuilds them, and an open menu that is rebuilt loses the person's choice.
+
+| Shortcut | Action |
+|---|---|
+| ⌘N | New window |
+| ⇧⌘N | Add a place |
+| ⌘R | Refresh |
+| ⌘I | About |
+| ⌘0 | My Location |
+| ⌘1 to ⌘9 | Saved places, in sidebar order |
 
 There is no watchOS target yet; the core package already builds for watchOS.
 

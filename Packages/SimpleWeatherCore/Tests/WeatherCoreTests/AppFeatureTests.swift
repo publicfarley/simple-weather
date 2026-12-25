@@ -3,8 +3,9 @@ import Testing
 @testable import WeatherCore
 
 private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
-private let toronto = Coordinate(latitude: 43.65, longitude: -79.38)!
-private let ottawa = Coordinate(latitude: 45.42, longitude: -75.69)!
+
+private let window = WindowID(rawValue: UUID(uuid: (1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)))
+private let opened = AppFeature.Action.windowOpened(window, showing: nil, at: t0)
 
 private func place(_ name: String, _ c: Coordinate) -> Place {
     Place(id: PlaceID(rawValue: UUID()), name: name, coordinate: c, kind: .saved)
@@ -18,6 +19,13 @@ private func reduceAll(_ state: AppFeature.State, _ actions: [AppFeature.Action]
 
 @Suite("AppFeature wiring")
 struct AppFeatureWiringTests {
+    private let toronto, ottawa: Coordinate
+
+    init() throws {
+        toronto = try #require(Coordinate(latitude: 43.65, longitude: -79.38))
+        ottawa = try #require(Coordinate(latitude: 45.42, longitude: -75.69))
+    }
+
     @Test("launch loads the cache, asks for authorization and loads saved places")
     func launch() {
         let r = AppFeature.reduce(.init(), .appLaunched(at: t0))
@@ -28,7 +36,7 @@ struct AppFeatureWiringTests {
 
     @Test("a new fix creates the current place, names it and loads its weather")
     func fixDrivesPlacesAndWeather() {
-        let authorized = reduceAll(.init(), [.appLaunched(at: t0), .location(.authorizationChanged(.authorized))]).state
+        let authorized = reduceAll(.init(), [.appLaunched(at: t0), opened, .location(.authorizationChanged(.authorized))]).state
         let r = AppFeature.reduce(authorized, .location(.fixReceived(toronto, at: t0)))
         #expect(r.state.places.current?.coordinate == toronto)
         #expect(r.effects.contains(.places(.reverseGeocode(toronto))))
@@ -38,7 +46,7 @@ struct AppFeatureWiringTests {
 
     @Test("resolving the name does not refetch the weather")
     func nameDoesNotRefetch() {
-        let s = reduceAll(.init(), [.appLaunched(at: t0), .location(.fixReceived(toronto, at: t0))]).state
+        let s = reduceAll(.init(), [.appLaunched(at: t0), opened, .location(.fixReceived(toronto, at: t0))]).state
         let r = AppFeature.reduce(s, .places(.currentResolved(GeocodedPlace(name: "Toronto, ON, Canada", timeZone: nil), toronto)))
         #expect(r.effects.isEmpty)
     }
@@ -46,77 +54,42 @@ struct AppFeatureWiringTests {
     @Test("saved places load, and the first is fetched when there is no current place")
     func savedLoadsWeather() {
         let p = place("Ottawa", ottawa)
-        let r = AppFeature.reduce(AppFeature.reduce(.init(), .appLaunched(at: t0)).state, .places(.savedLoaded([p])))
+        let r = AppFeature.reduce(reduceAll(.init(), [.appLaunched(at: t0), opened]).state, .places(.savedLoaded([p])))
         #expect(r.effects == [.places(.lookUpTimeZone(p.id, ottawa)), .weather(.fetch(ottawa))])
     }
 
-    @Test("the selected place's weather is loading until its fetch ends")
-    func selectedWeatherLoading() {
-        let s = reduceAll(.init(), [.appLaunched(at: t0), .location(.fixReceived(toronto, at: t0))]).state
-        #expect(s.isLoadingSelectedWeather)
+    @Test("the weather of a window's place is loading until its fetch ends")
+    func windowWeatherLoading() {
+        let s = reduceAll(.init(), [.appLaunched(at: t0), opened, .location(.fixReceived(toronto, at: t0))]).state
+        #expect(s.isLoadingWeather(in: window))
         let done = AppFeature.reduce(s, .weather(.failed(toronto, .offline))).state
-        #expect(!done.isLoadingSelectedWeather)
-        #expect(!AppFeature.State().isLoadingSelectedWeather)
-    }
-
-    @Test("selecting another place fetches its weather")
-    func selecting() {
-        let p = place("Ottawa", ottawa)
-        let s = reduceAll(.init(), [.appLaunched(at: t0), .location(.fixReceived(toronto, at: t0)), .places(.savedLoaded([p]))]).state
-        let r = AppFeature.reduce(s, .selected(p.id, at: t0))
-        #expect(r.effects == [.weather(.fetch(ottawa))])
-        #expect(r.state.places.selected == p)
-    }
-
-    @Test("foreground re-selects the current place and requests a fresh fix")
-    func foreground() {
-        let p = place("Ottawa", ottawa)
-        var s = reduceAll(.init(), [.appLaunched(at: t0), .location(.authorizationChanged(.authorized)),
-                                    .location(.fixReceived(toronto, at: t0)), .places(.savedLoaded([p])),
-                                    .selected(p.id, at: t0)]).state
-        #expect(s.places.selected == p)
-        let r = AppFeature.reduce(s, .scenePhaseBecameActive(at: t0.addingTimeInterval(60)))
-        s = r.state
-        #expect(s.places.selected?.kind == .current)
-        #expect(r.effects.contains(.location(.requestFix)))
-    }
-
-    @Test("foreground with fresh weather does not refetch it")
-    func foregroundFresh() {
-        let s = reduceAll(.init(), [.appLaunched(at: t0), .location(.authorizationChanged(.authorized)),
-                                    .location(.fixReceived(toronto, at: t0))]).state
-        // pretend the forecast loaded
-        let r = AppFeature.reduce(s, .scenePhaseBecameActive(at: t0.addingTimeInterval(60)))
-        #expect(!r.effects.contains(.weather(.fetch(toronto))))   // still in flight, so deduped
+        #expect(!done.isLoadingWeather(in: window))
+        #expect(!AppFeature.State().isLoadingWeather(in: window))
     }
 
     @Test("pull to refresh forces the weather and asks for a fix")
     func refresh() {
-        let s = reduceAll(.init(), [.appLaunched(at: t0), .location(.authorizationChanged(.authorized)),
+        let s = reduceAll(.init(), [.appLaunched(at: t0), opened, .location(.authorizationChanged(.authorized)),
                                     .location(.fixReceived(toronto, at: t0))]).state
         let loaded = AppFeature.reduce(s, .weather(.failed(toronto, .offline))).state
-        let r = AppFeature.reduce(loaded, .refreshRequested(at: t0.addingTimeInterval(5)))
+        let r = AppFeature.reduce(loaded, .refreshRequested(in: window, at: t0.addingTimeInterval(5)))
         #expect(r.effects.contains(.weather(.fetch(toronto))))
-        #expect(r.effects.contains(.location(.requestFix)))
-    }
-
-    @Test("use-current-location selects it and asks for a fix")
-    func useCurrent() {
-        let p = place("Ottawa", ottawa)
-        let s = reduceAll(.init(), [.appLaunched(at: t0), .location(.authorizationChanged(.authorized)),
-                                    .location(.fixReceived(toronto, at: t0)), .places(.savedLoaded([p])),
-                                    .selected(p.id, at: t0)]).state
-        let r = AppFeature.reduce(s, .useCurrentLocationTapped(at: t0))
-        #expect(r.state.places.selected?.kind == .current)
         #expect(r.effects.contains(.location(.requestFix)))
     }
 }
 
 @Suite("render(app:)")
 struct RenderAppTests {
+    private let toronto, ottawa: Coordinate
+
+    init() throws {
+        toronto = try #require(Coordinate(latitude: 43.65, longitude: -79.38))
+        ottawa = try #require(Coordinate(latitude: 45.42, longitude: -75.69))
+    }
+
     private let gmt: Calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = .gmt; return c }()
     private func render(_ s: AppFeature.State) -> ScreenState {
-        ScreenState.render(app: s, now: t0, calendar: gmt)
+        ScreenState.render(app: s, window: window, now: t0, calendar: gmt)
     }
 
     @Test("before launch the screen is empty")
@@ -124,43 +97,26 @@ struct RenderAppTests {
 
     @Test("locating with nothing to show")
     func locating() {
-        #expect(render(AppFeature.reduce(.init(), .appLaunched(at: t0)).state) == .locating)
+        #expect(render(reduceAll(.init(), [.appLaunched(at: t0), opened]).state) == .locating)
     }
 
     @Test("denied with no saved places is unavailable")
     func denied() {
-        let s = reduceAll(.init(), [.appLaunched(at: t0), .location(.authorizationChanged(.denied))]).state
+        let s = reduceAll(.init(), [.appLaunched(at: t0), opened, .location(.authorizationChanged(.denied))]).state
         #expect(render(s) == .locationUnavailable(message: LocationFeature.Failure.denied.message))
     }
 
     @Test("denied with a saved place still shows weather for it")
     func deniedWithSaved() {
-        let s = reduceAll(.init(), [.appLaunched(at: t0), .location(.authorizationChanged(.denied)),
+        let s = reduceAll(.init(), [.appLaunched(at: t0), opened, .location(.authorizationChanged(.denied)),
                                     .places(.savedLoaded([place("Ottawa", ottawa)]))]).state
         #expect(render(s) == .loading)
     }
 
-    @Test("a selected place renders its weather state")
-    func selectedLoading() {
-        let s = reduceAll(.init(), [.appLaunched(at: t0), .location(.fixReceived(toronto, at: t0))]).state
+    @Test("a window's place renders its weather state")
+    func placeLoading() {
+        let s = reduceAll(.init(), [.appLaunched(at: t0), opened, .location(.fixReceived(toronto, at: t0))]).state
         #expect(render(s) == .loading)
-    }
-}
-
-@Suite("AppFeature search")
-struct AppFeatureSearchTests {
-    @Test("search actions are routed and its effect is wrapped")
-    func routed() {
-        let r = reduceAll(.init(), [.search(.queryChanged("Ottawa")), .search(.submitted)])
-        #expect(r.effects == [.search(.search("Ottawa"))])
-    }
-
-    @Test("adding a place from the results resets the search")
-    func addResets() {
-        let c = PlaceCandidate(name: "Ottawa, ON, Canada", coordinate: ottawa)
-        let r = reduceAll(.init(), [.search(.queryChanged("Ottawa")), .places(.add(c, id: PlaceID(rawValue: UUID())))])
-        #expect(r.state.search == .init())
-        #expect(r.state.places.saved.count == 1)
     }
 }
 

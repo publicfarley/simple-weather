@@ -10,19 +10,29 @@ struct ForecastView: View {
                     .foregroundStyle(.cardSecondary)
                     .padding()
             } else {
-                ForEach(dailyForecasts) { forecast in
-                    DailyForecastRowView(forecast: forecast)
-                    
-                    // Add a divider between rows, except after the last one
-                    if forecast.id != dailyForecasts.last?.id {
-                        Divider()
-                            .padding(.leading)
-                    }
+                // Chosen for all rows together, so they always match.
+                ViewThatFits(in: .horizontal) {
+                    rows(isStacked: false)
+                    rows(isStacked: true)
                 }
             }
         }
         .padding(.vertical, 8)
         .weatherCard()
+    }
+
+    private func rows(isStacked: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(dailyForecasts) { forecast in
+                DailyForecastRowView(forecast: forecast, isStacked: isStacked)
+
+                // Add a divider between rows, except after the last one
+                if forecast.id != dailyForecasts.last?.id {
+                    Divider()
+                        .padding(.leading)
+                }
+            }
+        }
     }
 }
 

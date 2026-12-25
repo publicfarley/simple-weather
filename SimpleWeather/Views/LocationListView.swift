@@ -3,11 +3,14 @@ import WeatherCore
 
 /// The Locations sheet used in compact widths: the card list plus a Done button.
 struct LocationListView: View {
+    let window: WindowID
+    let onAdd: () -> Void
+
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            LocationCardsList(onChoose: { dismiss() })
+            LocationCardsList(window: window, onChoose: { dismiss() }, onAdd: onAdd)
                 .navigationTitle("Locations")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
@@ -21,14 +24,17 @@ struct LocationListView: View {
 
 /// One card per place, "My Location" first, then saved places. Every card is tappable;
 /// the selected one carries a checkmark. Shown in the compact Locations sheet and as the
-/// sidebar of the regular-width split view, so it only reports a choice through `onChoose`
-/// rather than dismissing anything itself.
+/// sidebar of the regular-width split view, so it only reports what the person wants through
+/// `onChoose` and `onAdd` rather than presenting or dismissing anything itself.
 struct LocationCardsList: View {
+    let window: WindowID
     let onChoose: () -> Void
+    let onAdd: () -> Void
 
     @Environment(Store<AppFeature>.self) private var store
     @Environment(\.openURL) private var openURL
-    @State private var showingAddLocation = false
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
 
     private var places: PlacesFeature.State { store.state.places }
     private var location: LocationFeature.State { store.state.location }
@@ -40,7 +46,7 @@ struct LocationCardsList: View {
                     currentCard(now: context.date)
                     ForEach(places.saved) { place in
                         Button {
-                            store.dispatch(.selected(place.id, at: Date()))
+                            store.dispatch(.selected(place.id, in: window, at: Date()))
                             onChoose()
                         } label: {
                             LocationCard(model: model(for: place, now: context.date), now: context.date)
@@ -48,6 +54,7 @@ struct LocationCardsList: View {
                         .cardRow()
                         // Pointer and keyboard users have no swipe; offer removal here too.
                         .contextMenu {
+                            openInNewWindowButton(for: place)
                             Button("Remove", systemImage: "trash", role: .destructive) {
                                 remove(place)
                             }
@@ -64,30 +71,30 @@ struct LocationCardsList: View {
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 12)
-                        .background(Color(.systemGroupedBackground))
+                        .background(.ultraThinMaterial)
                 }
             }
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    showingAddLocation = true
-                } label: {
+                Button(action: onAdd) {
                     Image(systemName: "plus")
                         .accessibilityLabel("Add a Place")
                 }
-                .keyboardShortcut("n", modifiers: .command)
             }
-        }
-        .sheet(isPresented: $showingAddLocation) {
-            // Passed explicitly: on Mac, a sheet from the split view sidebar doesn't
-            // inherit it, and reading the missing store traps.
-            LocationSearchView()
-                .environment(store)
         }
         .onAppear { store.dispatch(.locationsOpened(at: Date())) }
         // A place added from search gets its card summary straight away.
         .onChange(of: places.saved) { store.dispatch(.locationsOpened(at: Date())) }
+    }
+
+    @ViewBuilder
+    private func openInNewWindowButton(for place: Place) -> some View {
+        if supportsMultipleWindows {
+            Button("Open in New Window", systemImage: "macwindow.badge.plus") {
+                openWindow(value: WindowRequest(place: place.id))
+            }
+        }
     }
 
     private func remove(_ place: Place) {
@@ -97,19 +104,20 @@ struct LocationCardsList: View {
 
     private func model(for place: Place, now: Date) -> LocationCardModel {
         LocationCardModel(place: place, summary: store.state.cardSummary(for: place.coordinate, now: now),
-                          isSelected: places.selected?.id == place.id)
+                          isSelected: store.state.place(in: window)?.id == place.id)
     }
 
     @ViewBuilder
     private func currentCard(now: Date) -> some View {
         if let current = places.current {
             Button {
-                store.dispatch(.useCurrentLocationTapped(at: Date()))
+                store.dispatch(.useCurrentLocationTapped(in: window, at: Date()))
                 onChoose()
             } label: {
                 LocationCard(model: model(for: current, now: now), now: now)
             }
             .cardRow()
+            .contextMenu { openInNewWindowButton(for: current) }
         } else if location.failure == .denied {
             Button {
                 if let url = URL(string: "app-settings:") { openURL(url) }
@@ -119,7 +127,7 @@ struct LocationCardsList: View {
             .cardRow()
         } else if location.failure != nil {
             Button {
-                store.dispatch(.useCurrentLocationTapped(at: Date()))
+                store.dispatch(.useCurrentLocationTapped(in: window, at: Date()))
             } label: {
                 LocationStatusCard(message: "Couldn't find you. Tap to retry.", isError: false, trailing: .none)
             }
@@ -163,60 +171,46 @@ struct LocationCard: View {
     let model: LocationCardModel
     let now: Date
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(model.title)
-                        .font(.headline)
-                    if model.isCurrent {
-                        Image(systemName: "location.fill")
-                            .font(.caption)
-                            .foregroundStyle(.tint)
-                            .accessibilityHidden(true)
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                // One item per line: side by side, large text breaks inside words.
+                VStack(alignment: .leading, spacing: 4) {
+                    title
+                    detail
+                    // Beside the short temperature, so the name gets the full width.
+                    HStack {
+                        temperatureText
+                        Spacer(minLength: 8)
+                        if model.isSelected { checkmark }
                     }
+                    conditionLine
+                    highLowText
                 }
-                // One line: a long region truncates, the local time never does.
-                HStack(spacing: 0) {
-                    if !model.detail.isEmpty {
-                        Text(model.detail)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
+            } else {
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        title
+                        detail
+                        conditionLine
+                            .padding(.top, 8)
                     }
-                    if let time = model.localTime(at: now) {
-                        Text(model.detail.isEmpty ? time : " · \(time)")
-                            .lineLimit(1)
-                            .fixedSize()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    VStack(alignment: .trailing, spacing: 4) {
+                        temperatureText
+                        Spacer(minLength: 0)
+                        highLowText
                     }
-                }
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                conditionLine
-                    .padding(.top, 8)
-            }
+                    .fixedSize(horizontal: true, vertical: false)
 
-            Spacer(minLength: 8)
-
-            VStack(alignment: .trailing, spacing: 4) {
-                Text(temperature)
-                    .font(.largeTitle)
-                    .fontWeight(.light)
-                    .foregroundStyle(isPending ? .tertiary : .primary)
-                Spacer(minLength: 0)
-                if case let .shown(_, highLow?, _, _) = model.weather {
-                    Text(highLow)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                    // Always laid out, so temperatures line up whether or not a card is selected.
+                    checkmark
+                        .opacity(model.isSelected ? 1 : 0)
                 }
             }
-
-            // Always laid out, so temperatures line up whether or not a card is selected.
-            Image(systemName: "checkmark")
-                .font(.headline)
-                .foregroundStyle(.tint)
-                .padding(.top, 2)
-                .opacity(model.isSelected ? 1 : 0)
-                .accessibilityHidden(true)
         }
         // Equal-height columns: the high/low sits level with the condition line on every card.
         .fixedSize(horizontal: false, vertical: true)
@@ -225,6 +219,58 @@ struct LocationCard: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(model.accessibilityLabel(at: now))
         .accessibilityAddTraits(model.isSelected ? [.isButton, .isSelected] : .isButton)
+    }
+
+    private var title: some View {
+        HStack(spacing: 6) {
+            Text(model.title)
+                .font(.headline)
+            if model.isCurrent {
+                Image(systemName: "location.fill")
+                    .font(.caption)
+                    .foregroundStyle(.tint)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
+    /// Region and local time on one line if they fit, otherwise on lines of their own.
+    private var detail: some View {
+        let time = model.localTime(at: now)
+        return ViewThatFits(in: .horizontal) {
+            Text([model.detail.isEmpty ? nil : model.detail, time].compactMap { $0 }.joined(separator: " · "))
+                .lineLimit(1)
+            VStack(alignment: .leading, spacing: 2) {
+                if !model.detail.isEmpty { Text(model.detail) }
+                if let time { Text(time) }
+            }
+        }
+        .font(.subheadline)
+        .foregroundStyle(.secondary)
+    }
+
+    private var temperatureText: some View {
+        Text(temperature)
+            .font(.largeTitle)
+            .fontWeight(.light)
+            .foregroundStyle(isPending ? .tertiary : .primary)
+    }
+
+    @ViewBuilder
+    private var highLowText: some View {
+        if case let .shown(_, highLow?, _, _) = model.weather {
+            Text(highLow)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var checkmark: some View {
+        Image(systemName: "checkmark")
+            .font(.headline)
+            .foregroundStyle(.tint)
+            .padding(.top, 2)
+            .accessibilityHidden(true)
     }
 
     @ViewBuilder
@@ -236,7 +282,7 @@ struct LocationCard: View {
                 Image(systemName: symbolName)
                     .symbolRenderingMode(.hierarchical)
                     .foregroundStyle(.secondary)
-                    .frame(width: 20, height: 18)
+                    .frame(minWidth: 20, minHeight: 18)
                 Text(condition)
             }
             .font(.subheadline)

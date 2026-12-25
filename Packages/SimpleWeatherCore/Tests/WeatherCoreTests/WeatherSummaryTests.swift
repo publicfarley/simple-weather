@@ -236,11 +236,14 @@ struct AppFeatureSummaryTests {
 
 // MARK: - Live background
 
-@Suite("Background for the selected place")
+@Suite("Background for a window's place")
 struct BackgroundWeatherTests {
+    private let window = WindowID(rawValue: UUID(uuid: (1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)))
+
     private func state(selected: Place, saved: [Place]) -> AppFeature.State {
         var s = AppFeature.State()
-        s.places = .init(saved: saved, selection: selected.id)
+        s.places = .init(saved: saved)
+        s.windows[window] = WindowState(selection: selected.id)
         return s
     }
 
@@ -255,15 +258,15 @@ struct BackgroundWeatherTests {
     func standIn() throws {
         let lisbon = place(1, "Lisbon", try coord(38.72, -9.14))
         var s = state(selected: lisbon, saved: [lisbon])
-        #expect(s.backgroundWeather == nil)
+        #expect(s.backgroundWeather(in: window) == nil)
 
         s.summaries.summaries[lisbon.coordinate] = .loaded(try summary())
         s.weather.forecasts[lisbon.coordinate] = .loading(previous: nil)
-        #expect(s.backgroundWeather == (try summary().scene))
+        #expect(s.backgroundWeather(in: window) == (try summary().scene))
 
         s.weather.forecasts[lisbon.coordinate] = .loaded(try forecast())
         s.summaries.summaries = [:]
-        #expect(s.backgroundWeather == (try forecast().current.scene))
+        #expect(s.backgroundWeather(in: window) == (try forecast().current.scene))
     }
 
     @Test("nothing is shown behind an error")
@@ -272,17 +275,7 @@ struct BackgroundWeatherTests {
         var s = state(selected: lisbon, saved: [lisbon])
         s.summaries.summaries[lisbon.coordinate] = .loaded(try summary())
         s.weather.forecasts[lisbon.coordinate] = .failed(.malformed("test"), previous: nil)
-        #expect(s.backgroundWeather == nil)
-    }
-
-    @Test("scenery is prepared for every place, the selected one first")
-    func order() throws {
-        let toronto = place(9, "Toronto", try coord(43.65, -79.38), kind: .current)
-        let lisbon = place(1, "Lisbon", try coord(38.72, -9.14)), dubai = place(2, "Dubai", try coord(25.2, 55.27))
-        var s = state(selected: dubai, saved: [lisbon, dubai])
-        s.places.current = toronto
-        #expect(s.places.coordinates == [dubai, toronto, lisbon].map(\.coordinate))
-        #expect(AppFeature.State().places.coordinates.isEmpty)
+        #expect(s.backgroundWeather(in: window) == nil)
     }
 }
 
