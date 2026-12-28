@@ -108,7 +108,9 @@ struct StillCase: Sendable, CustomTestStringConvertible {
         StillCase(name: "coastSunset", biome: .coast, latitude: 44.65, hour: 19.2, weather: .clear),
         StillCase(name: "coastSnow", biome: .coast, latitude: 44.65, weather: .snow),
         StillCase(name: "city", biome: .city, latitude: 43.65),
-        StillCase(name: "cityNight", biome: .city, latitude: 43.65, hour: 22, weather: .clear)
+        StillCase(name: "cityNight", biome: .city, latitude: 43.65, hour: 22, weather: .clear),
+        // Wider than the plate, whose edges must not show.
+        StillCase(name: "cityWide", biome: .city, latitude: 43.65, width: 1600, height: 900)
     ]
 }
 

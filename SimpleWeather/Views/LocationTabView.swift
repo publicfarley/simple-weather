@@ -125,7 +125,9 @@ struct LocationTabView: View {
     private var splitLayout: some View {
         HStack(spacing: 0) {
             if showsSidebar {
-                sidebar.transition(.move(edge: .leading))
+                sidebar
+                    .overlay(alignment: .trailing) { SidebarEdge() }
+                    .transition(.move(edge: .leading))
             }
             NavigationStack {
                 WeatherContentView(window: window, showingAbout: $screens.about, showingGallery: $screens.gallery)
@@ -160,6 +162,20 @@ struct LocationTabView: View {
                 .clearOverScenery(plain: Color(.systemGroupedBackground))
         }
         .frame(width: Self.sidebarWidth)
+    }
+}
+
+/// A faint line where the clear sidebar meets the forecast, as light as the edge of a weather card.
+private struct SidebarEdge: View {
+    @Environment(\.isOverScenery) private var isOverScenery
+
+    var body: some View {
+        Rectangle()
+            .fill(isOverScenery ? AnyShapeStyle(.white.opacity(0.22)) : AnyShapeStyle(.separator))
+            .frame(width: 0.5)
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 

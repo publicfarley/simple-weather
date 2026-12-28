@@ -13,7 +13,6 @@ constant float HORIZON = 0.232;     // where that puts the horizon, in uv.y
 
 constexpr sampler smooth(filter::linear, mip_filter::linear, address::clamp_to_edge);
 constexpr sampler tiling(filter::linear, address::repeat);
-constexpr sampler mirrored(filter::linear, mip_filter::linear, s_address::mirrored_repeat, t_address::clamp_to_edge);
 
 /// Must match `SceneUniforms` in BackgroundRenderer.swift, field for field.
 struct Scene {
@@ -51,6 +50,12 @@ static float3 rayDirection(float2 uv, float aspect) {
 static float2 directionToUV(float3 r, float aspect) {
     float c = cos(PITCH), s = sin(PITCH);
     return float2(r.x, r.y * c - r.z * s) / max(r.y * s + r.z * c, .05) / (FOV * float2(aspect, 1)) * .5 + .5;
+}
+
+/// Where land meets water, or the horizon without any, in uv.y.
+static float shorelineOf(constant Scene &scene) {
+    if (scene.water < .5) return HORIZON;
+    return scene.water < 1.5 ? HORIZON - .002 : directionToUV(normalize(float3(0, -.0434, 1)), scene.aspect).y;
 }
 
 static float hash(float2 p) {
@@ -315,11 +320,13 @@ fragment float4 drawLand(Fragment in [[stage_in]], constant Scene &scene [[buffe
                          texture2d<float> depthMap [[texture(3)]], texture2d<float> leftMap [[texture(4)]],
                          texture2d<float> rightMap [[texture(5)]]) {
     constexpr float plateAspect = 2400.0 / 1792.0, plateTop = .5;
-    float2 place = float2((in.uv.x - .5) * scene.aspect / plateAspect + .5, in.uv.y / plateTop);
+    // A screen wider than the plate enlarges it to fill the width. It grows from the shoreline, so it stays on the water.
+    float across = scene.aspect / plateAspect, zoom = max(across, 1.0), shoreline = shorelineOf(scene);
+    float2 place = float2((in.uv.x - .5) * across / zoom + .5, (shoreline + (in.uv.y - shoreline) / zoom) / plateTop);
     // Sample before any early exit: leaving first breaks texture filtering along the plate's top edge.
-    float4 base = colorMap.sample(mirrored, at(place)), shape = normalMap.sample(mirrored, at(place));
-    float4 more = depthMap.sample(mirrored, at(place));
-    float3 keys = mix(leftMap.sample(mirrored, at(place)).rgb, rightMap.sample(mirrored, at(place)).rgb, scene.plateSide) / .9;
+    float4 base = colorMap.sample(smooth, at(place)), shape = normalMap.sample(smooth, at(place));
+    float4 more = depthMap.sample(smooth, at(place));
+    float3 keys = mix(leftMap.sample(smooth, at(place)).rgb, rightMap.sample(smooth, at(place)).rgb, scene.plateSide) / .9;
     float cover = saturate((base.a - .03) / .94);       // drops compression noise in the empty sky
     if (scene.hasPlate < .5 || place.y > .998 || cover <= 0) return 0;
 
@@ -411,7 +418,7 @@ static float3 sea(float2 uv, float3 d, float3 air, float2 pixel, constant Scene 
     slope *= mix(.40, 1.0, far);
 
     float3 n = normalize(float3(-slope.x, 1, -slope.y)), glint = 0, reflected = 0;
-    float shoreline = isBeach ? HORIZON - .002 : directionToUV(normalize(float3(0, -.0434, 1)), scene.aspect).y;
+    float shoreline = shorelineOf(scene);
     for (int j = 0; j < 5; j++) {
         float o = (float(j) - 2 + .5 * (hash(pixel + float(j)) - .5)) * .5;
         float3 m = normalize(n + float3(o * .3, 0, o) * rough), r = reflect(d, m);
