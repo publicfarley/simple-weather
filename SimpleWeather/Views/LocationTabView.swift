@@ -134,6 +134,9 @@ struct LocationTabView: View {
                     .navigationTitle(title)
                     .navigationBarTitleDisplayMode(.large)
                     .toolbar {
+                        if ProcessInfo.processInfo.isiOSAppOnMac {
+                            ToolbarItem(placement: .largeTitle) { MacLargeTitle(title: title, isBesideSidebar: showsSidebar) }
+                        }
                         if !showsSidebar {
                             ToolbarItem(placement: .topBarLeading) {
                                 Button("Show Sidebar", systemImage: "sidebar.leading") { perform(.toggleSidebar) }
@@ -162,6 +165,23 @@ struct LocationTabView: View {
                 .clearOverScenery(plain: Color(.systemGroupedBackground))
         }
         .frame(width: Self.sidebarWidth)
+    }
+}
+
+/// On Mac the system gives a large title no margin unless it starts at the window's edge, so beside
+/// the sidebar it touched the line between them.
+private struct MacLargeTitle: View {
+    let title: String
+    let isBesideSidebar: Bool
+
+    var body: some View {
+        Text(title)
+            .font(.largeTitle.bold())
+            .lineLimit(1)
+            // Lines up with the forecast cards.
+            .padding(.leading, isBesideSidebar ? 20 : 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 
