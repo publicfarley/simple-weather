@@ -58,6 +58,14 @@ struct FocusedWeatherWindowTests {
         #expect(window(places: [paris]) == window(places: [paris]))
     }
 
+    @Test("the sidebar can be hidden only where it is on screen")
+    func sidebarToggle() {
+        #expect(window(places: []).canToggleSidebar)
+        #expect(window(places: [], showsSidebar: false).canToggleSidebar)
+        #expect(!window(places: [], layout: .stack).canToggleSidebar)
+        #expect(!window(places: [], canRefresh: false).canToggleSidebar, "About covers it")
+    }
+
     @Test("a saved, removed or renamed place, another layout, a hidden sidebar, and About each change the menus")
     func changed() {
         let before = window(places: [paris])

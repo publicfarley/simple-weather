@@ -24,6 +24,9 @@ struct FocusedWeatherWindow: Equatable {
     let canRefresh: Bool
     let perform: (WindowCommand) -> Void
 
+    /// About covers the sidebar too, and hiding it unseen would look like it had vanished.
+    var canToggleSidebar: Bool { layout == .sidebar && canRefresh }
+
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.id == rhs.id && lhs.places == rhs.places && lhs.layout == rhs.layout
             && lhs.showsSidebar == rhs.showsSidebar && lhs.canRefresh == rhs.canRefresh
@@ -65,7 +68,7 @@ struct AppCommands: Commands {
         CommandGroup(replacing: .sidebar) {
             Button(window?.showsSidebar == false ? "Show Sidebar" : "Hide Sidebar") { window?.perform(.toggleSidebar) }
                 .keyboardShortcut("s", modifiers: [.command, .control])
-                .disabled(window?.layout != .sidebar)
+                .disabled(window?.canToggleSidebar != true)
         }
         CommandMenu("Places") {
             PlacesMenu(window: window)
