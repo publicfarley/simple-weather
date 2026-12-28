@@ -76,9 +76,9 @@ To see any weather, scenery and hour, open About, then Preview Every Background.
 ### Layout
 
 Compact widths (iPhone, narrow iPad windows) show the weather in a stack with Locations as a sheet.
-Regular widths show Locations as a sidebar beside the weather; the forecast switches to two columns
-when the pane is at least 640 pt wide, and stays in one column at accessibility text sizes. About
-always takes the full window.
+Regular widths show Locations as a clear sidebar beside the weather, with one background behind both.
+The forecast switches to two columns when the pane is at least 640 pt wide, and stays in one column at
+accessibility text sizes. About always takes the full window.
 
 ### Windows and the menu bar
 
@@ -99,6 +99,7 @@ nothing else: a change rebuilds them, and an open menu that is rebuilt loses the
 | ⇧⌘N | Add a place |
 | ⌘R | Refresh |
 | ⌘I | About |
+| ⌃⌘S | Show or hide the sidebar |
 | ⌘0 | My Location |
 | ⌘1 to ⌘9 | Saved places, in sidebar order |
 

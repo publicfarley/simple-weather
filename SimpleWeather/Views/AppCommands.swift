@@ -3,7 +3,7 @@ import WeatherCore
 
 /// What the menu bar can ask of a window.
 enum WindowCommand {
-    case addPlace, refresh, about
+    case addPlace, refresh, about, toggleSidebar
     case show(PlaceID)
 }
 
@@ -19,12 +19,14 @@ struct FocusedWeatherWindow: Equatable {
     let id: WindowID
     let places: [MenuPlace]
     let layout: RootLayout
+    let showsSidebar: Bool
     /// False while About covers the weather.
     let canRefresh: Bool
     let perform: (WindowCommand) -> Void
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.id == rhs.id && lhs.places == rhs.places && lhs.layout == rhs.layout && lhs.canRefresh == rhs.canRefresh
+        lhs.id == rhs.id && lhs.places == rhs.places && lhs.layout == rhs.layout
+            && lhs.showsSidebar == rhs.showsSidebar && lhs.canRefresh == rhs.canRefresh
     }
 }
 
@@ -59,7 +61,12 @@ struct AppCommands: Commands {
                 .keyboardShortcut("r")
                 .disabled(window?.canRefresh != true)
         }
-        SidebarCommands()
+        // Not `SidebarCommands`, which only know a `NavigationSplitView`.
+        CommandGroup(replacing: .sidebar) {
+            Button(window?.showsSidebar == false ? "Show Sidebar" : "Hide Sidebar") { window?.perform(.toggleSidebar) }
+                .keyboardShortcut("s", modifiers: [.command, .control])
+                .disabled(window?.layout != .sidebar)
+        }
         CommandMenu("Places") {
             PlacesMenu(window: window)
         }

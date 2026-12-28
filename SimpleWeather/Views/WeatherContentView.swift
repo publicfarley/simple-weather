@@ -22,7 +22,6 @@ struct WeatherContentView: View {
     }
 
     var body: some View {
-        // One view for every state, so the background stays and cross-fades while the forecast changes.
         ZStack {
             if showingAbout {
                 AboutView(showingGallery: $showingGallery)
@@ -44,7 +43,6 @@ struct WeatherContentView: View {
                 }
             }
         }
-        .weatherBackground(showingAbout ? nil : store.state.backgroundWeather(in: window), at: store.state.place(in: window)?.coordinate)
         .onChange(of: shownFetchDate, initial: true) { _, date in
             // Replay the entrance animation whenever new data arrives
             animateCurrentWeather = false

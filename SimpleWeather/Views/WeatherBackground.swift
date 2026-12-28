@@ -44,6 +44,13 @@ extension View {
     /// light while scenery shows.
     func sceneryBars() -> some View { modifier(SceneryBars()) }
 
+    /// For the root of a navigation stack in front of a `weatherBackground`: lets it show through, with a
+    /// light title and buttons over scenery. `plain` fills the stack while there is no scenery.
+    func clearOverScenery(plain: Color = .clear) -> some View { modifier(ClearOverScenery(plain: plain)) }
+
+    /// Undoes the light text of `sceneryBars()`, for views that bring their own background.
+    func chosenAppearance() -> some View { modifier(ChosenAppearance()) }
+
     /// The card style for forecasts: a plain material, or barely tinted over the live background.
     func weatherCard() -> some View { modifier(WeatherCard()) }
 }
@@ -72,6 +79,26 @@ private struct SceneryBars: ViewModifier {
             .environment(\.chosenColorScheme, colorScheme)
             .environment(\.colorScheme, showsScenery ? .dark : colorScheme)
     }
+}
+
+private struct ClearOverScenery: ViewModifier {
+    let plain: Color
+
+    @Environment(\.isOverScenery) private var isOverScenery
+
+    func body(content: Content) -> some View {
+        content
+            .scrollContentBackground(.hidden)
+            .toolbarColorScheme(isOverScenery ? .dark : nil, for: .navigationBar)
+            .containerBackground(isOverScenery ? .clear : plain, for: .navigation)
+    }
+}
+
+private struct ChosenAppearance: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.chosenColorScheme) private var chosenColorScheme
+
+    func body(content: Content) -> some View { content.environment(\.colorScheme, chosenColorScheme ?? colorScheme) }
 }
 
 /// What a background shows.

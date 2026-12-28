@@ -47,8 +47,10 @@ struct PlaceShortcutTests {
 struct FocusedWeatherWindowTests {
     private let id = WindowID(rawValue: UUID()), paris = MenuPlace(id: PlaceID(rawValue: UUID()), name: "Paris")
 
-    private func window(places: [MenuPlace], layout: RootLayout = .sidebar, canRefresh: Bool = true) -> FocusedWeatherWindow {
-        FocusedWeatherWindow(id: id, places: places, layout: layout, canRefresh: canRefresh, perform: { _ in })
+    private func window(places: [MenuPlace], layout: RootLayout = .sidebar, showsSidebar: Bool = true,
+                        canRefresh: Bool = true) -> FocusedWeatherWindow {
+        FocusedWeatherWindow(id: id, places: places, layout: layout, showsSidebar: showsSidebar,
+                             canRefresh: canRefresh, perform: { _ in })
     }
 
     @Test("drawing the window again changes nothing, so an open menu is not rebuilt")
@@ -56,12 +58,13 @@ struct FocusedWeatherWindowTests {
         #expect(window(places: [paris]) == window(places: [paris]))
     }
 
-    @Test("a saved, removed or renamed place, another layout, and About each change the menus")
+    @Test("a saved, removed or renamed place, another layout, a hidden sidebar, and About each change the menus")
     func changed() {
         let before = window(places: [paris])
         #expect(before != window(places: []))
         #expect(before != window(places: [MenuPlace(id: paris.id, name: "Lyon")]))
         #expect(before != window(places: [paris], layout: .stack))
+        #expect(before != window(places: [paris], showsSidebar: false))
         #expect(before != window(places: [paris], canRefresh: false))
     }
 }

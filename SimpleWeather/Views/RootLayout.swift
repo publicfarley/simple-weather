@@ -24,7 +24,7 @@ struct RootScreens: Equatable {
     /// Opens what a menu command asks for, and closes whatever would cover it.
     mutating func perform(_ command: WindowCommand, in layout: RootLayout) {
         switch command {
-        case .refresh: break
+        case .refresh, .toggleSidebar: break
         // In a stack the list opens too, so the new place is in view afterwards.
         case .addPlace: self = RootScreens(locationList: layout == .stack, addPlace: true)
         case .about: self = RootScreens(about: true)

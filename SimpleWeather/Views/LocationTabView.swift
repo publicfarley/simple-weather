@@ -11,9 +11,15 @@ struct LocationTabView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
+    private static let sidebarWidth: CGFloat = 360
+
     @State private var screens = RootScreens()
+    @State private var showsSidebar = true
 
     private var layout: RootLayout { RootLayout(horizontalSizeClass) }
+
+    private var backgroundWeather: SceneWeather? { store.state.backgroundWeather(in: window) }
+    private var coordinate: Coordinate? { store.state.place(in: window)?.coordinate }
 
     private var title: String {
         store.state.place(in: window)?.shortName ?? "SimpleWeather"
@@ -47,7 +53,7 @@ struct LocationTabView: View {
 
     private var focusedWindow: FocusedWeatherWindow {
         FocusedWeatherWindow(id: window, places: store.state.places.saved.map { MenuPlace(id: $0.id, name: $0.shortName) },
-                             layout: layout, canRefresh: !screens.about, perform: perform)
+                             layout: layout, showsSidebar: showsSidebar, canRefresh: !screens.about, perform: perform)
     }
 
     private func perform(_ command: WindowCommand) {
@@ -55,6 +61,8 @@ struct LocationTabView: View {
         switch command {
         case .addPlace, .about:
             break
+        case .toggleSidebar:
+            withAnimation { showsSidebar.toggle() }
         case .refresh:
             store.dispatch(.refreshRequested(in: window, at: Date()))
         case let .show(place):
@@ -73,6 +81,7 @@ struct LocationTabView: View {
     private var stackLayout: some View {
         NavigationStack {
             WeatherContentView(window: window, showingAbout: $screens.about, showingGallery: $screens.gallery)
+                .weatherBackground(screens.about ? nil : backgroundWeather, at: coordinate)
                 .navigationTitle(screens.about ? "" : title)
                 .navigationBarTitleDisplayMode(.large)
                 .toolbar {
@@ -111,24 +120,46 @@ struct LocationTabView: View {
         }
     }
 
+    /// Not a `NavigationSplitView`: that puts its own blurred material behind the sidebar, which nothing
+    /// removes, and the scenery should show through. One background runs behind both columns.
     private var splitLayout: some View {
-        NavigationSplitView {
-            LocationCardsList(window: window, onChoose: { screens.about = false }, onAdd: { screens.addPlace = true })
-                .navigationTitle("Locations")
-                .navigationSplitViewColumnWidth(min: 320, ideal: 360, max: 420)
-        } detail: {
+        HStack(spacing: 0) {
+            if showsSidebar {
+                sidebar.transition(.move(edge: .leading))
+            }
             NavigationStack {
                 WeatherContentView(window: window, showingAbout: $screens.about, showingGallery: $screens.gallery)
-                    .navigationTitle(screens.about ? "" : title)
+                    .navigationTitle(title)
                     .navigationBarTitleDisplayMode(.large)
+                    .toolbar {
+                        if !showsSidebar {
+                            ToolbarItem(placement: .topBarLeading) {
+                                Button("Show Sidebar", systemImage: "sidebar.leading") { perform(.toggleSidebar) }
+                            }
+                        }
+                    }
+                    .clearOverScenery()
             }
-            .sceneryBars()
         }
-        // Side by side in portrait too, rather than the sidebar covering the forecast.
-        .navigationSplitViewStyle(.balanced)
+        .weatherBackground(backgroundWeather, at: coordinate)
+        .sceneryBars()
         // Not on the sidebar, which may be hidden when the menu bar asks for this.
         .sheet(isPresented: $screens.addPlace) { addPlaceSheet }
         .onAppear { screens.adapt(to: .sidebar) }
+    }
+
+    private var sidebar: some View {
+        NavigationStack {
+            LocationCardsList(window: window, onHideSidebar: { perform(.toggleSidebar) },
+                              onChoose: { screens.about = false }, onAdd: { screens.addPlace = true })
+                // A grouped list starts with a gap; the first card belongs right under the title.
+                .contentMargins(.top, 0, for: .scrollContent)
+                .navigationTitle("Locations")
+                .navigationBarTitleDisplayMode(.inline)
+                // The cards need the grouped color to stand out when there is no scenery.
+                .clearOverScenery(plain: Color(.systemGroupedBackground))
+        }
+        .frame(width: Self.sidebarWidth)
     }
 }
 

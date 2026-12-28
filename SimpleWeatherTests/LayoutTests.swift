@@ -67,10 +67,10 @@ struct RootScreensTests {
         #expect(sidebar == RootScreens(addPlace: true))
     }
 
-    @Test("a refresh leaves every screen open", arguments: all)
-    func refresh(open: RootScreens) {
+    @Test("a refresh, or hiding the sidebar, leaves every screen open", arguments: all, [WindowCommand.refresh, .toggleSidebar])
+    func leavesOpen(open: RootScreens, command: WindowCommand) {
         var screens = open
-        screens.perform(.refresh, in: .stack)
+        screens.perform(command, in: .stack)
         #expect(screens == open)
     }
 

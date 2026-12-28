@@ -28,6 +28,8 @@ struct LocationListView: View {
 /// `onChoose` and `onAdd` rather than presenting or dismissing anything itself.
 struct LocationCardsList: View {
     let window: WindowID
+    /// Set in the sidebar only, which gets a button for it.
+    var onHideSidebar: (() -> Void)?
     let onChoose: () -> Void
     let onAdd: () -> Void
 
@@ -35,45 +37,44 @@ struct LocationCardsList: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.openWindow) private var openWindow
     @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
+    @Environment(\.isOverScenery) private var isOverScenery
 
+    private var isSidebar: Bool { onHideSidebar != nil }
     private var places: PlacesFeature.State { store.state.places }
     private var location: LocationFeature.State { store.state.location }
 
     var body: some View {
-        TimelineView(.everyMinute) { context in
-            List {
-                Section {
-                    currentCard(now: context.date)
-                    ForEach(places.saved) { place in
-                        Button {
-                            store.dispatch(.selected(place.id, in: window, at: Date()))
-                            onChoose()
-                        } label: {
-                            LocationCard(model: model(for: place, now: context.date), now: context.date)
-                        }
-                        .cardRow()
-                        // Pointer and keyboard users have no swipe; offer removal here too.
-                        .contextMenu {
-                            openInNewWindowButton(for: place)
-                            Button("Remove", systemImage: "trash", role: .destructive) {
-                                remove(place)
+        VStack(spacing: 0) {
+            TimelineView(.everyMinute) { context in
+                List {
+                    Section {
+                        currentCard(now: context.date)
+                        ForEach(places.saved) { place in
+                            Button {
+                                store.dispatch(.selected(place.id, in: window, at: Date()))
+                                onChoose()
+                            } label: {
+                                LocationCard(model: model(for: place, now: context.date), now: context.date)
+                            }
+                            .cardRow()
+                            // Pointer and keyboard users have no swipe; offer removal here too.
+                            .contextMenu {
+                                openInNewWindowButton(for: place)
+                                Button("Remove", systemImage: "trash", role: .destructive) {
+                                    remove(place)
+                                }
                             }
                         }
+                        .onDelete { store.dispatch(.places(.remove(at: $0))) }
                     }
-                    .onDelete { store.dispatch(.places(.remove(at: $0))) }
+                }
+                // Pinned below the list so it stays visible however many places there are.
+                .safeAreaInset(edge: .bottom) {
+                    if !isSidebar { removeHint.background(.ultraThinMaterial) }
                 }
             }
-            // Pinned below the list so it stays visible however many places there are.
-            .safeAreaInset(edge: .bottom) {
-                if !places.saved.isEmpty {
-                    Text("Swipe left on a place to remove it.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 12)
-                        .background(.ultraThinMaterial)
-                }
-            }
+            // Below the cards here, with no band behind it, so the scenery shows through.
+            if isSidebar { removeHint }
         }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -82,10 +83,28 @@ struct LocationCardsList: View {
                         .accessibilityLabel("Add a Place")
                 }
             }
+            if let onHideSidebar {
+                ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Hide Sidebar", systemImage: "sidebar.leading", action: onHideSidebar)
+                }
+            }
         }
         .onAppear { store.dispatch(.locationsOpened(at: Date())) }
         // A place added from search gets its card summary straight away.
         .onChange(of: places.saved) { store.dispatch(.locationsOpened(at: Date())) }
+    }
+
+    @ViewBuilder
+    private var removeHint: some View {
+        if !places.saved.isEmpty {
+            Text("Swipe left on a place to remove it.")
+                .font(.footnote)
+                .foregroundStyle(.cardSecondary)
+                .shadow(color: .black.opacity(isOverScenery ? 0.55 : 0), radius: 1.5)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 12)
+        }
     }
 
     @ViewBuilder
@@ -152,6 +171,7 @@ private extension View {
     /// while swipe-to-delete keeps working.
     func cardRow() -> some View {
         buttonStyle(.plain)
+            .chosenAppearance()
             .listRowInsets(EdgeInsets(top: CardMetrics.rowSpacing, leading: 0,
                                       bottom: CardMetrics.rowSpacing, trailing: 0))
             .listRowBackground(Color.clear)
